@@ -24,8 +24,20 @@ xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
   -derivedDataPath build/dd build | tail -1
 
 echo "==> installing (no sudo — dir is writable)…"
-rm -rf "$DEST"
-cp -R build/dd/Build/Products/Release/Obadh.app "$DEST"
+# Update the bundle IN PLACE. Deleting it first (rm -rf, then cp -R) eventually
+# makes Text Input Services drop the input source: it disappears from
+# AppleEnabledInputSources while still sitting in AppleSelectedInputSources, and
+# from then on every key is swallowed. TISEnableInputSource does not bring it back
+# (it reports the source as already enabled), and neither does lsregister; the
+# source has to be re-added by hand in Keyboard settings.
+#
+# ditto over the existing bundle keeps the bundle directory, and its registration,
+# in place. --delete removes files the new build no longer ships.
+if [ -d "$DEST" ]; then
+  rsync -a --delete "build/dd/Build/Products/Release/Obadh.app/" "$DEST/"
+else
+  ditto "build/dd/Build/Products/Release/Obadh.app" "$DEST"
+fi
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 
 echo "==> hot-reloading (no logout)…"
