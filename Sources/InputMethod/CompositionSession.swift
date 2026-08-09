@@ -27,6 +27,12 @@ final class CompositionSession {
     private(set) var selectedIndex = 0
     private(set) var generation = 0
 
+    /// The correction auto-insert moved the highlight onto, if any. Kept so a commit
+    /// can tell whether the user let a correction stand or chose their own spelling
+    /// back, which is the difference between weak and strong evidence for
+    /// `LearnedWordStore`.
+    private(set) var armedCorrection: String?
+
     init(
         engine: BanglaTypingEngine,
         candidateLimit: @escaping () -> Int = { ObadhPreferences.candidateCount }
@@ -78,12 +84,16 @@ final class CompositionSession {
         roman.removeAll(keepingCapacity: true)
         candidates.removeAll(keepingCapacity: true)
         selectedIndex = 0
+        armedCorrection = nil
         generation &+= 1
     }
 
     private func refreshDeterministic() {
         generation &+= 1
         selectedIndex = 0
+        // The buffer changed, so any armed correction was for the old word. It is
+        // re-resolved when this keystroke's fetch lands.
+        armedCorrection = nil
         guard isActive else {
             candidates.removeAll(keepingCapacity: true)
             return
@@ -113,6 +123,39 @@ final class CompositionSession {
         let previouslySelected = candidates.indices.contains(selectedIndex) ? candidates[selectedIndex] : nil
         candidates = merged
         selectedIndex = previouslySelected.flatMap { merged.firstIndex(of: $0) } ?? 0
+    }
+
+    // MARK: Auto-insert
+
+    /// Move the highlight onto a correction the gate trusts, so the bar shows what
+    /// space is about to insert.
+    ///
+    /// The highlight is the whole mechanism: it already means "this is what commits",
+    /// so arming a correction is nothing more than pointing it somewhere else, and
+    /// the user takes it back with one press of the left arrow.
+    ///
+    /// Two things it will not do. It never moves a highlight the user has already
+    /// moved, so a fetch landing late cannot pull the choice out from under them.
+    /// And it only ever arms a word the bar is actually showing, so the highlight
+    /// can never point at something invisible.
+    func armAutoInsert(
+        baselineFrequency: UInt64,
+        corrections: [DetailedCorrection],
+        isProtected: (String) -> Bool
+    ) {
+        armedCorrection = nil
+        guard selectedIndex == 0, let baseline = candidates.first, !baseline.isEmpty else { return }
+        guard !isProtected(baseline) else { return }
+        guard let top = corrections.first(where: { $0.text != baseline }) else { return }
+        guard AutoInsertGate.shouldAutoInsert(
+            baselineFrequency: baselineFrequency,
+            correction: top,
+            isProtected: isProtected(top.text)
+        ) else { return }
+        guard let index = candidates.firstIndex(of: top.text) else { return }
+
+        selectedIndex = index
+        armedCorrection = top.text
     }
 
     // MARK: Selection

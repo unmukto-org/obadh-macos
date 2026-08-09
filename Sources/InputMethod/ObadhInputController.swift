@@ -33,6 +33,9 @@ final class ObadhInputController: IMKInputController {
     /// mid-composition. Nothing is shown until a host answers at least once.
     private var lastCaretAnchor: CGRect?
 
+    /// Words the user has shown they mean, which auto-insert must leave alone.
+    private let learnedWords = LearnedWordStore()
+
     private var notFound: NSRange { NSRange(location: NSNotFound, length: 0) }
 
     // MARK: Lifecycle
@@ -222,12 +225,48 @@ final class ObadhInputController: IMKInputController {
     }
 
     private func commit(into client: IMKTextInput, trailing: String = "") {
+        let typed = session.baseline
+        let wasArmed = session.armedCorrection != nil
         guard let committed = session.takeCommit() else {
             if !trailing.isEmpty { client.insertText(trailing, replacementRange: notFound) }
             return
         }
-        client.insertText(committed + trailing, replacementRange: notFound)
+        let inserted = committed + trailing
+        client.insertText(inserted, replacementRange: notFound)
+
+        // Letting a correction stand teaches nothing, but choosing your own spelling
+        // back over one that was offered is the strong signal: it is the user saying
+        // "no, I meant this". There is no after-the-fact undo to carry that signal
+        // instead, so the arrow keys are where word protection is earned.
+        learn(committed, keep: wasArmed && committed == typed)
         CandidateWindowController.shared.endComposition(owner: self)
+    }
+
+
+    /// Record that the user meant this word, so auto-insert stops correcting it.
+    ///
+    /// Off the main thread: `isLexiconWord` takes the autocorrect handle, which a
+    /// background fetch may be holding, and the space key must not wait on it.
+    private func learn(_ word: String, keep: Bool) {
+        guard !word.isEmpty else { return }
+        let engine = self.engine
+        let store = learnedWords
+        Self.candidateQueue.async {
+            if keep {
+                // An explicit rejection always protects, whether or not the lexicon
+                // knows the word. obadh-ios gates both signals behind isLexiconWord,
+                // which quietly loses this case: মানুস IS a lexicon entry, and rare
+                // lexicon entries are exactly what the frequency-ratio rule corrects,
+                // so "leave my spelling alone" has to be honoured for them too.
+                // Verified: without this, rejecting মানুস protected nothing.
+                store.reinforce(word, signal: .explicitKeep)
+                return
+            }
+            // The weak signal is only worth recording for words the lexicon does not
+            // know, or the store fills up with words that were never at risk.
+            guard !engine.isLexiconWord(word) else { return }
+            store.reinforce(word, signal: .commit)
+        }
     }
 
     private func clear(_ client: IMKTextInput) {
@@ -277,6 +316,8 @@ final class ObadhInputController: IMKInputController {
         let roman = session.roman
         let generation = session.generation
         let limit = session.fetchLimit
+        let baseline = session.baseline
+        let autoInsert = ObadhPreferences.autoInsertActive
         let engine = self.engine
         // IMK confines this controller to the main thread, and the only touch of it
         // below is back on the main queue, so handing the reference across is safe.
@@ -284,8 +325,17 @@ final class ObadhInputController: IMKInputController {
 
         Self.candidateQueue.async {
             let fetched = engine.compositionSuggestions(for: roman, limit: limit)
+            // Both of these are further FST traversals, and only the gate needs them,
+            // so a user who leaves autocorrect off never pays for them.
+            let baselineFrequency = autoInsert && !baseline.isEmpty ? engine.wordFrequency(baseline) : 0
+            let corrections = autoInsert ? engine.detailedCorrections(for: roman, limit: limit) : []
             DispatchQueue.main.async {
-                controller.mergeCandidates(fetched, generation: generation)
+                controller.mergeCandidates(
+                    fetched,
+                    generation: generation,
+                    baselineFrequency: baselineFrequency,
+                    corrections: corrections
+                )
             }
         }
     }
@@ -294,9 +344,21 @@ final class ObadhInputController: IMKInputController {
     /// is not skipped: it is how the bar learns there is nothing left to offer and
     /// takes itself down, rather than sitting there showing the previous word's
     /// candidates.
-    private func mergeCandidates(_ fetched: [String], generation: Int) {
+    private func mergeCandidates(
+        _ fetched: [String],
+        generation: Int,
+        baselineFrequency: UInt64,
+        corrections: [DetailedCorrection]
+    ) {
         guard generation == session.generation, session.isActive else { return }
         session.mergeCandidates(fetched, generation: generation)
+        if !corrections.isEmpty {
+            session.armAutoInsert(
+                baselineFrequency: baselineFrequency,
+                corrections: corrections,
+                isProtected: { learnedWords.isProtected($0) }
+            )
+        }
         guard let client = client() else { return }
         presentCandidates(client)
     }

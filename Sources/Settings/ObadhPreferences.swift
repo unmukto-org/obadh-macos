@@ -15,9 +15,13 @@ import Foundation
 enum ObadhPreferences {
     static let candidateBarEnabledKey = "candidateBarEnabled"
     static let candidateCountKey = "candidateCount"
+    static let autoInsertEnabledKey = "autoInsertEnabled"
 
     static let defaultCandidateBarEnabled = true
     static let defaultCandidateCount = 5
+    /// Off. Auto-insert changes what a keystroke commits, which is not something to
+    /// turn on for someone without being asked.
+    static let defaultAutoInsertEnabled = false
 
     /// Against the real `bn.fst`, ranking past the fourth entry falls off into
     /// skeleton-vowel-drop noise, so a wider bar would only offer worse words.
@@ -27,6 +31,21 @@ enum ObadhPreferences {
     static var candidateBarEnabled: Bool {
         UserDefaults.standard.object(forKey: candidateBarEnabledKey) as? Bool
             ?? defaultCandidateBarEnabled
+    }
+
+    /// What the settings toggle stores. Use `autoInsertActive` to decide behaviour.
+    static var autoInsertEnabled: Bool {
+        UserDefaults.standard.object(forKey: autoInsertEnabledKey) as? Bool
+            ?? defaultAutoInsertEnabled
+    }
+
+    /// Whether a correction may actually be inserted for the user.
+    ///
+    /// Auto-insert requires the bar, deliberately. The bar is the only thing that
+    /// shows a correction is armed before space commits it, so with the bar hidden
+    /// the word under the cursor would change with nothing having signalled it.
+    static var autoInsertActive: Bool {
+        candidateBarEnabled && autoInsertEnabled
     }
 
     /// Clamped on read rather than trusted: a value left behind by a build with a

@@ -16,13 +16,17 @@ struct SettingsView: View {
     @AppStorage(ObadhPreferences.candidateCountKey)
     private var candidateCount = ObadhPreferences.defaultCandidateCount
 
+    @AppStorage(ObadhPreferences.autoInsertEnabledKey)
+    private var autoInsertEnabled = ObadhPreferences.defaultAutoInsertEnabled
+
     var body: some View {
+        // Labels only, no explanatory subtitles. Apple's own toggles in this pane
+        // ("Correct spelling automatically", "Capitalize words automatically",
+        // "Add period with double-space") carry none, and a settings row that has to
+        // explain itself usually needs a better label instead.
         Form {
-            Section {
-                Toggle(isOn: $candidateBarEnabled) {
-                    Text("Show suggestions")
-                    Text("Alternative spellings appear under the word you are typing.")
-                }
+            Section("Suggestions") {
+                Toggle("Show suggestions", isOn: $candidateBarEnabled)
 
                 Picker("Suggestions shown", selection: $candidateCount) {
                     ForEach(Array(ObadhPreferences.candidateCountRange), id: \.self) { count in
@@ -30,11 +34,18 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(!candidateBarEnabled)
+            }
+
+            Section {
+                // The wording macOS itself uses, in Keyboard settings.
+                Toggle("Correct spelling automatically", isOn: $autoInsertEnabled)
+                    .disabled(!candidateBarEnabled)
             } header: {
-                Text("Suggestions")
+                Text("Autocorrect")
             } footer: {
-                Text("Move through them with the arrow keys, Tab, or Control-N and Control-P. Return or space inserts the highlighted one, and Escape hides them.")
-                    .foregroundStyle(.secondary)
+                // The one thing worth a line: it is the only way to refuse a
+                // correction, and nothing on screen would suggest it.
+                Text("Press the left arrow to keep your own spelling.")
             }
         }
         .formStyle(.grouped)

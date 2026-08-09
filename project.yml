@@ -63,6 +63,7 @@ targets:
       - path: Sources/CandidateWindow/CandidateSelection.swift
       - path: Sources/InputMethod/CompositionSession.swift
       - path: Sources/Settings/ObadhPreferences.swift
+      - path: Sources/Settings/LearnedWordStore.swift
       - path: Sources/Engine/ObadhBridgeClient.swift
       - path: Sources/Engine/BanglaTypingEngine.swift
       - path: Sources/Engine/AutoInsertGate.swift

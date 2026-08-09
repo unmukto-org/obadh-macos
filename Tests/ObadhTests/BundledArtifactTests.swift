@@ -22,10 +22,10 @@ struct BundledArtifactTests {
         #expect(configuration.autocorrectAvailable)
     }
 
-    /// Autosuggest is deliberately not bundled yet: the n-gram artifact is 28 MB
-    /// and nothing on the macOS surface consumes it. This pins that absence, so
-    /// the day it is added the omission is a decision and not a surprise.
-    @Test func autosuggestIsNotBundledYet() {
+    /// Autosuggest is not bundled, and on macOS it is not going to be: next-word
+    /// prediction is a phone-keyboard feature, and the artifact is 28 MB. This pins
+    /// the absence so nobody adds it back by accident.
+    @Test func autosuggestIsNotBundled() {
         #expect(!configuration.autosuggestAvailable)
     }
 
@@ -58,5 +58,60 @@ struct BundledArtifactTests {
     /// engine can fix has to produce at least two.
     @Test func aTypoProducesSomethingToChooseBetween() {
         #expect(engine.compositionSuggestions(for: "bondu", limit: 5).count > 1)
+    }
+}
+
+/// The auto-insert gate against the real lexicon, rather than fabricated records.
+///
+/// These are the tests that catch an engine bump quietly changing what gets typed
+/// for the user, and they are worth more than the unit tests around them: the gate's
+/// thresholds are calibrated against these exact frequencies.
+@Suite(.serialized)
+struct AutoInsertGateAgainstRealArtifactsTests {
+    let engine = ObadhBridgeClient.shared
+
+    init() {
+        _ = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+    }
+
+    /// What the composition would arm: the top correction that differs from the
+    /// deterministic word, if the gate trusts it.
+    private func firedCorrection(for roman: String) -> String? {
+        let baseline = engine.transliterate(roman)
+        let baselineFrequency = engine.wordFrequency(baseline)
+        let corrections = engine.detailedCorrections(for: roman, limit: 6)
+        guard let top = corrections.first(where: { $0.text != baseline }) else { return nil }
+        return AutoInsertGate.shouldAutoInsert(
+            baselineFrequency: baselineFrequency,
+            correction: top,
+            isProtected: false
+        ) ? top.text : nil
+    }
+
+    /// মানুস and মানুশ are themselves rare lexicon entries, so these pass only
+    /// because of the frequency-ratio rule, not because the typed word is unknown.
+    @Test(arguments: [
+        ("manus", "মানুষ"),
+        ("manush", "মানুষ"),
+        ("bondu", "বন্ধু"),
+        ("shundor", "সুন্দর"),
+    ])
+    func correctsAClearTypo(roman: String, expected: String) {
+        #expect(firedCorrection(for: roman) == expected)
+    }
+
+    /// The property that matters most: a word already spelled correctly is never
+    /// replaced, however common one of its neighbours is. আমার sits next to আবার
+    /// (frequency 91581) and must survive it.
+    @Test(arguments: ["ami", "amar", "bangla", "boi", "tumi", "kotha", "desh", "bhalo", "bondhu", "sundor"])
+    func leavesACorrectlySpelledWordAlone(roman: String) {
+        #expect(firedCorrection(for: roman) == nil)
+    }
+
+    /// Known gap, pinned so it is visible rather than forgotten: banhla → বাংলা is a
+    /// two-cost qwerty key slip, above the repair ceiling, and waits on the engine's
+    /// cost calibration.
+    @Test func doesNotYetFixATwoCostKeySlip() {
+        #expect(firedCorrection(for: "banhla") == nil)
     }
 }
