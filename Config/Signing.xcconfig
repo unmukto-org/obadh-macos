@@ -1,0 +1,19 @@
+// Development signing. Automatic works for local dev + running the input method
+// on this machine. Notarized Developer-ID release signing is applied by the
+// release pipeline (scripts/package.sh, added with the distribution work), not here.
+CODE_SIGN_STYLE = Automatic
+
+// Build identity — fallbacks for un-stamped builds (a plain Xcode GUI build with
+// no prior scripts/stamp-build.sh run). Generated BuildInfo.xcconfig, included
+// last, overrides these with real git-derived values.
+CURRENT_PROJECT_VERSION = 1
+OBADH_GIT_SHA = local
+OBADH_BUILD_TIME = unstamped
+
+// DEVELOPMENT_TEAM lives outside Git in Config/Signing.local.xcconfig
+// (see Signing.local.xcconfig.example). Keeps the team id out of the repo.
+#include? "Signing.local.xcconfig"
+
+// Auto-generated per build by scripts/stamp-build.sh (gitignored). Included last
+// so its values win.
+#include? "BuildInfo.xcconfig"

@@ -1,0 +1,7 @@
+// Exposes the engine's C ABI header as a Clang module so Swift can `import
+// ObadhBridge`. obadh.h itself is vendored from the resolved engine crate by
+// scripts/build-rust-xcframework.sh (never hand-edited).
+module ObadhBridge {
+    header "obadh.h"
+    export *
+}

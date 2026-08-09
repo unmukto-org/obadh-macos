@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Not sandboxed. A sandboxed (containerized) bundle is not discovered as an
+	     input source by Text Input Services — every working IME here (system ones,
+	     Avro) is non-containerized. Developer-ID notarization requires the hardened
+	     runtime, NOT the sandbox, so this stays notarizable. Runtime hardening +
+	     any needed exceptions are applied by the release build. -->
+</dict>
+</plist>
