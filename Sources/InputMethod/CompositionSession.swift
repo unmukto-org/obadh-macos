@@ -57,15 +57,31 @@ final class CompositionSession {
     /// back with no corrections at all (obadh_engine#34, verified here). This stays
     /// as the cheaper path, not as a workaround.
     ///
-    /// If the client ever offers the literal Roman as a candidate (`2011` alongside
-    /// ২০১১), this is the gate that has to be relaxed. The engine declined to return
-    /// the literal itself, on the grounds that what to show is the client's call.
+    /// The engine declined to return the literal Roman itself, on the grounds that
+    /// what to show is the client's call, so `romanAlternative` below does it here.
     var isWordLike: Bool { roman.contains(where: \.isLetter) }
 
     /// What the marked text shows: always the deterministic transliteration, never
     /// the selected candidate, so the inline preview matches the engine and the bar
     /// is where alternatives live.
     var baseline: String { candidates.first ?? "" }
+
+    /// The Roman the user typed, offered as a candidate when the engine turned it
+    /// into something else and it is not a word.
+    ///
+    /// This is the only way to type a Latin digit, a colon or a dollar sign without
+    /// switching input source. Measured against the engine: 14 non-letter characters
+    /// transform (`$` `.` `:` `^` and `0`-`9`), the other 28 pass through untouched.
+    /// So `10:30` becomes ১০ঃ৩০ and `$5` becomes ৳৫ with no way back, while `,` `?`
+    /// `-` `!` come out as themselves and have nothing worth offering.
+    ///
+    /// Word-like tokens are excluded on purpose. Nobody wants Latin `amar` offered
+    /// beside আমার, and a literal there would push a real correction out of the bar.
+    private var romanAlternative: String? {
+        guard !isWordLike, !roman.isEmpty else { return nil }
+        let deterministic = candidates.first ?? ""
+        return deterministic == roman ? nil : roman
+    }
 
     /// What committing right now inserts.
     var selected: String {
@@ -119,6 +135,9 @@ final class CompositionSession {
         }
         let deterministic = engine.transliterate(roman)
         candidates = deterministic.isEmpty ? [] : [deterministic]
+        if let literal = romanAlternative {
+            candidates.append(literal)
+        }
     }
 
     // MARK: Candidates

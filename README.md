@@ -70,6 +70,13 @@ dismisses the bar. Number keys do not select candidates, because digits are part
 the input scheme: `sonkha1` transliterates to সনখা১. Dragging the bar by the grip on
 its left holds it where it is dropped until the word is committed.
 
+For a token with no letters in it that the engine changes, the bar offers what was
+typed alongside the Bangla: `2011` beside ২০১১, `.` beside ।, `10:30` beside ১০ঃ৩০.
+The Bangla is still what space inserts, and one press of the right arrow takes the
+other. Fourteen non-letter characters transform (`$` `.` `:` `^` and the digits);
+the other 28 pass through unchanged and get no bar, since there is nothing to
+choose between.
+
 The bar is an `NSPanel` that never becomes key, so keystrokes keep reaching the
 application being typed into. Its candidates come from the autocorrect lexicon in
 `Resources/ObadhModels`, read on a background queue so the FST search stays off the

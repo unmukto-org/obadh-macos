@@ -140,3 +140,41 @@ struct WordLikeTokenTests {
         #expect(session(token).isWordLike)
     }
 }
+
+/// The Roman literal offered beside the Bangla, for tokens the engine transforms
+/// but which are not words. The only way to type a Latin digit, colon or dollar
+/// sign without switching input source.
+struct RomanAlternativeTests {
+    private func session(_ text: String, _ transliterations: [String: String]) -> CompositionSession {
+        let engine = FakeEngine()
+        engine.transliterations = transliterations
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in text { session.append(character) }
+        return session
+    }
+
+    @Test func offersTheLiteralWhenTheEngineChangedIt() {
+        let session = session("2011", ["2": "২", "20": "২০", "201": "২০১", "2011": "২০১১"])
+        #expect(session.candidates == ["২০১১", "2011"])
+        #expect(session.selected == "২০১১")   // the Bangla still commits by default
+    }
+
+    @Test func theLiteralIsReachableWithOnePress() {
+        let session = session("2011", ["2011": "২০১১"])
+        session.moveSelection(by: 1)
+        #expect(session.takeCommit() == "2011")
+    }
+
+    /// Output equals input, so there is nothing to choose between.
+    @Test(arguments: [",", "?", "-", "!"])
+    func offersNothingWhenTheEngineLeftItAlone(token: String) {
+        let session = session(token, [:])
+        #expect(session.candidates == [token])
+    }
+
+    /// Latin `amar` beside আমার is noise, and would cost a correction its slot.
+    @Test func neverOffersTheLiteralForAWord() {
+        let session = session("amar", ["amar": "আমার"])
+        #expect(session.candidates == ["আমার"])
+    }
+}

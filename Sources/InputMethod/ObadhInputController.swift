@@ -192,9 +192,12 @@ final class ObadhInputController: IMKInputController {
             CandidateWindowController.shared.endComposition(owner: self)
             return
         }
-        // Punctuation and bare digits get no bar, and no lexicon search either.
         guard session.isWordLike else {
-            CandidateWindowController.shared.hide(owner: self)
+            // No lexicon search for a token with no letters in it. The session has
+            // already put the Roman literal beside the baseline where the engine
+            // changed it (2011 beside ২০১১), so show that now rather than waiting on
+            // a fetch that is not coming.
+            presentCandidates(client)
             return
         }
         requestCandidates()
