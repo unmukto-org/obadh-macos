@@ -43,6 +43,9 @@ xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 echo "==> hot-reloading (no logout)…"
 # Kill the input method → macOS relaunches the new bundle when next used.
 killall Obadh 2>/dev/null || true
+# Re-register the bundle. This is what keeps a dev install from drifting into the
+# state where the source is selected but not enabled and every key is swallowed.
+"$DEST/Contents/MacOS/Obadh" --register || true
 # Refresh the menu-bar / switcher agents so an updated NAME or ICON shows.
 killall TextInputMenuAgent TextInputSwitcher 2>/dev/null || true
 

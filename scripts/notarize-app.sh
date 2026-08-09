@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build → Developer-ID sign (hardened runtime) → notarize → staple → install.
 # Produces a notarized Obadh.app that macOS will actually register as an input
-# source (a dev-signed one is refused — input methods must be notarized on
-# current macOS). Output: dist/Obadh.app, also installed to ~/Library/Input Methods.
+# source (a dev-signed one is refused: input methods must be notarized on
+# current macOS). Output: dist/Obadh.app. It does not install anything.
 #
 # ── One-time prerequisites (YOU run these; they need Apple credentials I can't handle) ──
 #
@@ -22,7 +22,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 PROFILE="${OBADH_NOTARY_PROFILE:-obadh-notary}"
 DIST="$ROOT/dist"; APP="$DIST/Obadh.app"
-DEST="$HOME/Library/Input Methods/Obadh.app"
 
 APP_ID="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')"
 if [ -z "${APP_ID:-}" ]; then
@@ -50,13 +49,8 @@ xcrun stapler validate "$APP"
 echo "==> gatekeeper check:"
 spctl -a -vvv -t exec "$APP" 2>&1 | grep -E "accepted|source=" | sed 's/^/    /' || true
 
-echo "==> installing to ~/Library/Input Methods…"
-pkill -f "Input Methods/Obadh.app" 2>/dev/null || true; sleep 1
-rm -rf "$DEST"; cp -R "$APP" "$DEST"
-
 echo
-echo "Done. Now LOG OUT AND BACK IN once, then add Obadh under"
-echo "System Settings ▸ Keyboard ▸ Input Sources ▸ + ▸ Bangla."
-echo
-echo "If it still doesn't appear, install system-wide (matches Avro) and re-login:"
-echo "  sudo cp -R \"$APP\" \"/Library/Input Methods/\""
+echo "Notarized app: $APP"
+echo "It is not installed. Installing is the installer's job:"
+echo "  ./scripts/package.sh     builds the .pkg that installs it to /Library/Input Methods"
+echo "  ./scripts/install-local.sh   for a dev build, no notarization"

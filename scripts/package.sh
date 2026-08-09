@@ -1,46 +1,62 @@
 #!/usr/bin/env bash
-# Build a signed, notarized installer .pkg that installs Obadh.app to
-# /Library/Input Methods/ (system-wide, like Avro). This is the distribution
-# artifact for direct download and the Homebrew cask.
+# Build the disk image people download: a notarized Obadh.app that installs itself.
 #
-# Runs notarize-app.sh first (Developer-ID signed + notarized app), then packages.
+# There is no .pkg. Obadh.app IS the installer: opened from anywhere outside an
+# Input Methods directory it shows first-run setup, copies itself to
+# /Library/Input Methods with the standard admin prompt, and registers and enables
+# the input source. That keeps the whole first run in one branded window, needs no
+# Developer ID Installer certificate, and avoids pkgbuild's relocation behaviour,
+# which silently redirects the payload to any other copy of the same bundle
+# identifier that Launch Services happens to know about.
 #
-# Extra one-time prerequisite beyond notarize-app.sh:
-#   A "Developer ID Installer" certificate in your keychain (same Xcode ▸ Manage
-#   Certificates ▸ + menu as the Application cert).
+# Runs notarize-app.sh first (Developer-ID signed + notarized app), then images it.
+#
+# Pass --unsigned to build the disk image without signing or notarizing. That needs
+# no certificates and is how the packaging is checked locally; the app keeps its
+# ordinary development signature, so it still runs on this machine, but Gatekeeper
+# will refuse it anywhere else.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 PROFILE="${OBADH_NOTARY_PROFILE:-obadh-notary}"
 DIST="$ROOT/dist"; APP="$DIST/Obadh.app"
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || echo 0.1.0)"
-PKG="$DIST/Obadh-$VERSION.pkg"
+UNSIGNED=0
+[ "${1:-}" = "--unsigned" ] && UNSIGNED=1
 
-INST_ID="$(security find-identity -v | awk -F'"' '/Developer ID Installer/{print $2; exit}')"
-if [ -z "${INST_ID:-}" ]; then
-  echo "ERROR: no 'Developer ID Installer' certificate found." >&2
-  echo "Create it: Xcode ▸ Settings ▸ Accounts ▸ (team) ▸ Manage Certificates ▸ + ▸ Developer ID Installer" >&2
-  exit 1
+if [ "$UNSIGNED" -eq 1 ]; then
+  echo "==> UNSIGNED build (local check only, not distributable)"
+  rm -rf "$DIST"; mkdir -p "$DIST"
+  xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
+    -derivedDataPath build/dd build | tail -1
+  cp -R build/dd/Build/Products/Release/Obadh.app "$APP"
+else
+  ./scripts/notarize-app.sh
 fi
 
-# Produce the notarized, stapled app first.
-./scripts/notarize-app.sh
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+DMG="$DIST/Obadh-$VERSION.dmg"
 
-echo "==> building installer pkg (installs to /Library/Input Methods)…"
-STAGE="$DIST/root"; rm -rf "$STAGE"; mkdir -p "$STAGE"
+echo "==> building disk image…"
+STAGE="$DIST/dmg"; rm -rf "$STAGE"; mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/Obadh.app"
-pkgbuild --root "$STAGE" \
-  --install-location "/Library/Input Methods" \
-  --identifier "com.nsssayom.obadh" \
-  --version "$VERSION" \
-  --sign "$INST_ID" \
-  "$PKG"
+# No /Applications symlink on purpose. Dragging it there would be wrong: the app
+# puts itself in /Library/Input Methods, and a stray copy elsewhere is exactly what
+# pkgbuild relocation used to latch onto.
+rm -f "$DMG"
+hdiutil create -volname "Obadh" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 
-echo "==> notarizing the pkg…"
-xcrun notarytool submit "$PKG" --keychain-profile "$PROFILE" --wait
-xcrun stapler staple "$PKG"
-xcrun stapler validate "$PKG"
+if [ "$UNSIGNED" -eq 1 ]; then
+  echo
+  echo "Unsigned disk image (local check only): $DMG"
+  exit 0
+fi
+
+echo "==> signing and notarizing the disk image…"
+APP_ID="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+codesign --force --timestamp --sign "$APP_ID" "$DMG"
+xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
 
 echo
-echo "Signed + notarized installer: $PKG"
-echo "Install:  sudo installer -pkg \"$PKG\" -target /   (or double-click)"
-echo "This is the artifact for GitHub Releases + the Homebrew cask."
+echo "Signed + notarized disk image: $DMG"
+echo "This is the artifact for GitHub Releases."

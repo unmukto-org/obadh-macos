@@ -32,22 +32,26 @@ and runs `xcodegen generate`. For signing, copy
 
 ## Install for development
 
-A macOS input method sits in a system input-methods directory, and macOS registers
-it during the login scan.
+A macOS input method lives in a system input-methods directory.
 
 ```bash
 sudo chmod -R 777 "/Library/Input Methods"   # once, so later installs need no sudo
 ./scripts/install-local.sh                    # build, install to /Library/Input Methods, reload
 ```
 
-The first install is picked up at the next login, so log out and back in once.
-After that, `install-local.sh` reloads the running method in place, and code or icon
-changes apply without another logout. Add the source in System Settings > Keyboard >
-Input Sources, with +, under Bangla: বাংলা (অবাধ).
+`install-local.sh` updates the bundle in place and calls `Obadh --register`, which
+registers the input source through `TISRegisterInputSource` so it is usable
+immediately rather than at the next login scan. Add the source in System Settings >
+Keyboard > Input Sources, with +, under Bangla: বাংলা (অবাধ).
 
-Local development uses a dev-signed build. For distribution to other machines,
-`scripts/notarize-app.sh` and `scripts/package.sh` produce the Developer-ID signed,
-notarized package.
+Do not delete and recopy the installed bundle, and do not launch it with `open`.
+The first eventually makes Text Input Services drop the input source; the second
+takes the input method connection name from the copy the system owns. Either way
+every keystroke is swallowed until it is repaired.
+
+Local development uses a dev-signed build. For distribution, `scripts/package.sh`
+produces a Developer-ID signed, notarized disk image containing an app that installs
+itself. See Distribution below.
 
 ## How it works
 
@@ -94,6 +98,27 @@ and `tsInputMethodCharacterRepertoireKey`, with a 16 pt square template menu-bar
 icon from `tsInputMethodIconFileKey`. It runs outside the App Sandbox, which is
 required for Text Input Services to register it as an input source.
 
+## Distribution
+
+`scripts/package.sh` builds `Obadh-<version>.dmg`: a notarized `Obadh.app` that
+installs itself. There is no installer package.
+
+Opened from anywhere outside an Input Methods directory, the app shows first-run
+setup, copies itself to `/Library/Input Methods` behind the standard admin prompt,
+and registers, enables and selects the input source. The copy inside an Input
+Methods directory is the input method itself. The bundle's own path decides which
+role a launch takes, so a stray double-click cannot take the connection name from
+the running input method.
+
+Enabling an input source makes macOS ask the user to allow it. That answer arrives
+whenever the user gives it, and a process's view of the input source list is cached,
+so setup asks a freshly launched copy of itself (`Obadh --select`) whether the
+source is enabled yet. Polling in-process reports the old answer forever.
+
+Distribution needs a Developer ID Application certificate and a notarytool
+credential, both of which require a paid Apple Developer Program membership. A
+Developer ID Installer certificate is not needed, since nothing here is a `.pkg`.
+
 ## Project layout
 
 ```
@@ -101,6 +126,7 @@ rust/ObadhBridge/     staticlib shim that pins the engine's C ABI symbols
 Sources/InputMethod/  IMKServer bootstrap, ObadhInputController, composition state
 Sources/CandidateWindow/  candidate bar panel, placement, and selection
 Sources/Settings/     the menu-bar settings pane and the preferences it reads
+Sources/Onboarding/   first-run setup, self-install, and input-source registration
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
 Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
