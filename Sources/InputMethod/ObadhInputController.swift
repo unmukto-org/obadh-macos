@@ -2,22 +2,36 @@ import Cocoa
 import InputMethodKit
 
 /// The per-client input controller. IMK instantiates one of these for each text
-/// client (Notes, Safari, …) and drives it on the main thread. It owns only the
-/// active Roman token; all engine state (handles, locks) lives in the shared
-/// `ObadhBridgeClient`, so a controller staying thin is cheap to create/destroy
-/// as the user switches input methods.
+/// client (Notes, Safari, …) and drives it on the main thread. It owns the
+/// composition state for that client; all engine state (handles, locks) lives in
+/// the shared `ObadhBridgeClient`, so a controller staying thin is cheap to
+/// create/destroy as the user switches input methods.
 ///
-/// This is the foundation loop: deterministic transliteration shown as marked
-/// (underlined) text, committed on space/return. The candidate window and the
-/// autocorrect/autosuggest channels build on top of this (see the module TODOs);
-/// they need the FST artifacts bundled in Resources, which transliteration does
-/// not — so this works before any model is shipped.
+/// The deterministic transliteration is shown as marked (underlined) text and
+/// committed on space/return. The candidate bar sits behind that: it offers the
+/// engine's corrections, but selection always starts on the deterministic word, so
+/// typing that never touches an arrow key commits exactly what it did before.
+///
+/// Everything here runs on the main thread, because that is where IMK delivers
+/// controller callbacks. InputMethodKit carries no actor annotations, so this is a
+/// documented contract rather than one the compiler checks; the single hop off the
+/// main thread is the autocorrect fetch, which comes straight back before it
+/// touches any state.
 @objc(ObadhInputController)
 final class ObadhInputController: IMKInputController {
-    /// The active Roman token. Never inserted verbatim — the marked text shows its
-    /// transliteration, and commit inserts the Bengali.
-    private var roman = ""
     private let engine = ObadhBridgeClient.shared
+    private lazy var session = CompositionSession(engine: engine)
+
+    /// Autocorrect costs milliseconds per traversal, so it runs here rather than on
+    /// the keystroke. Serial, so fetches stay in order and at most one runs at a time.
+    private static let candidateQueue = DispatchQueue(
+        label: "com.nsssayom.inputmethod.obadh.candidates",
+        qos: .userInitiated
+    )
+
+    /// The last caret rect a host actually reported, reused when it stops answering
+    /// mid-composition. Nothing is shown until a host answers at least once.
+    private var lastCaretAnchor: CGRect?
 
     private var notFound: NSRange { NSRange(location: NSNotFound, length: 0) }
 
@@ -31,8 +45,13 @@ final class ObadhInputController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
-        commitComposition(sender)
+        commitActive(sender)
+        CandidateWindowController.shared.endComposition(owner: self)
         super.deactivateServer(sender)
+    }
+
+    override func commitComposition(_ sender: Any!) {
+        commitActive(sender)
     }
 
     // MARK: Input
@@ -40,6 +59,17 @@ final class ObadhInputController: IMKInputController {
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, event.type == .keyDown,
               let client = sender as? IMKTextInput else { return false }
+
+        // Control-N / Control-P step through candidates, as they do in the system
+        // input methods. Checked before the shortcut flush below, which every other
+        // Command/Control combo takes.
+        if event.modifierFlags.intersection([.command, .control, .option]) == .control,
+           session.candidates.count > 1,
+           let character = event.charactersIgnoringModifiers?.lowercased(),
+           character == "n" || character == "p" {
+            moveSelection(by: character == "n" ? 1 : -1, client: client)
+            return true
+        }
 
         // Command/Control combos are shortcuts — flush and let them through.
         if !event.modifierFlags.intersection([.command, .control]).isEmpty {
@@ -49,48 +79,99 @@ final class ObadhInputController: IMKInputController {
 
         switch event.keyCode {
         case 51: // backspace
-            guard !roman.isEmpty else { return false }
-            roman.removeLast()
-            updateMarkedText(client)
+            guard session.isActive else { return false }
+            session.deleteBackward()
+            refresh(client)
             return true
 
         case 53: // escape
-            guard !roman.isEmpty else { return false }
+            guard session.isActive else { return false }
             clear(client)
             return true
 
+        case 123, 124, 125, 126: // left, right, down, up
+            guard session.isActive else { return false }
+            // While there is something to choose between, the arrows belong to the
+            // candidate bar. Left/up step back, right/down step forward, so both the
+            // horizontal reading of the bar and the vertical habit from other input
+            // methods work.
+            guard session.candidates.count > 1 else {
+                // Nothing to choose between, so the arrow is the host's. Commit
+                // first: leaving marked text behind while the host moves its caret
+                // strands the composition away from the cursor.
+                commit(into: client)
+                return false
+            }
+            let backward = event.keyCode == 123 || event.keyCode == 126
+            moveSelection(by: backward ? -1 : 1, client: client)
+            return true
+
+        case 48: // tab
+            guard session.isActive else { return false }
+            guard session.candidates.count > 1 else {
+                commit(into: client)
+                return false
+            }
+            moveSelection(by: event.modifierFlags.contains(.shift) ? -1 : 1, client: client)
+            return true
+
         case 49, 36, 76: // space, return, keypad-enter
-            guard !roman.isEmpty else { return false }
-            let trailing = event.keyCode == 49 ? " " : "\n"
-            commit(into: client, trailing: trailing)
+            guard session.isActive else { return false }
+            commit(into: client, trailing: event.keyCode == 49 ? " " : "\n")
             return true
 
         default:
             // The whole token feeds the engine, which owns the entire scheme — letters,
             // digits, and the symbol keys (. : , ` ^ $) — and passes through whatever it
             // doesn't map, so committed output matches the web playground exactly.
+            // This is also why the number keys do not pick candidates: `sonkha1`
+            // transliterates to সনখা১, so a digit is input, not a selection.
             // Whitespace commits the token (space/return are handled above); anything
             // that isn't a single character flushes and passes through.
             guard let scalar = event.characters?.unicodeScalars.first,
                   event.characters?.count == 1,
                   !CharacterSet.whitespacesAndNewlines.contains(scalar) else {
-                if !roman.isEmpty { commit(into: client) }
+                if session.isActive { commit(into: client) }
                 return false
             }
-            roman.append(Character(scalar))
-            updateMarkedText(client)
+            session.append(Character(scalar))
+            refresh(client)
             return true
         }
     }
 
     // MARK: Composition
 
+    /// Marked text plus the candidate bar, after any change to the buffer.
+    ///
+    /// The bar is deliberately NOT touched here. Synchronously there is only ever
+    /// the deterministic word, so updating now would hide the bar and the fetch
+    /// would show it again a few milliseconds later. Ordering a window out and back
+    /// in cannot be synchronised to a frame, so that pair costs at least one frame
+    /// of absence and reads as a flash on every keystroke. Letting the previous
+    /// candidates stand until the new ones arrive gives the bar exactly one change
+    /// per keystroke, and the stale spell is shorter than a frame.
+    ///
+    /// The marked text is still updated immediately: that is the inline preview,
+    /// and it has to track the keystroke.
+    private func refresh(_ client: IMKTextInput) {
+        updateMarkedText(client)
+        guard session.isActive else {
+            CandidateWindowController.shared.endComposition(owner: self)
+            return
+        }
+        requestCandidates()
+    }
+
     private func updateMarkedText(_ client: IMKTextInput) {
-        guard !roman.isEmpty else {
+        // The marked text always shows the deterministic word, never the selected
+        // candidate: the inline preview is what the engine produces, and the bar is
+        // where the alternatives live.
+        let bangla = session.baseline
+        guard !bangla.isEmpty else {
             client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
             return
         }
-        let bangla = engine.transliterate(roman)
         let marked = NSAttributedString(string: bangla, attributes: [
             .underlineStyle: NSUnderlineStyle.single.rawValue
         ])
@@ -101,23 +182,90 @@ final class ObadhInputController: IMKInputController {
         )
     }
 
+    private func moveSelection(by delta: Int, client: IMKTextInput) {
+        session.moveSelection(by: delta)
+        presentCandidates(client)
+    }
+
+    private func commitActive(_ sender: Any!) {
+        guard let client = sender as? IMKTextInput else { return }
+        commit(into: client)
+    }
+
     private func commit(into client: IMKTextInput, trailing: String = "") {
-        guard !roman.isEmpty else {
+        guard let committed = session.takeCommit() else {
             if !trailing.isEmpty { client.insertText(trailing, replacementRange: notFound) }
             return
         }
-        let bangla = engine.transliterate(roman) + trailing
-        client.insertText(bangla, replacementRange: notFound)
-        roman = ""
+        client.insertText(committed + trailing, replacementRange: notFound)
+        CandidateWindowController.shared.endComposition(owner: self)
     }
 
     private func clear(_ client: IMKTextInput) {
-        roman = ""
+        session.clear()
         client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        CandidateWindowController.shared.endComposition(owner: self)
     }
 
-    override func commitComposition(_ sender: Any!) {
-        guard let client = sender as? IMKTextInput else { return }
+    // MARK: Candidates
+
+    private func presentCandidates(_ client: IMKTextInput) {
+        // Nothing to choose between, so there is no bar to place. Bail before the
+        // caret query, which is a round trip to the host app on every keystroke.
+        guard session.candidates.count > 1 else {
+            CandidateWindowController.shared.hide(owner: self)
+            return
+        }
+        if let anchor = CaretAnchor.rect(for: client) { lastCaretAnchor = anchor }
+        // No host has told us where the caret is, so there is nowhere honest to put
+        // the bar. Better to show nothing than to park it in a screen corner.
+        guard let anchor = lastCaretAnchor else {
+            CandidateWindowController.shared.hide(owner: self)
+            return
+        }
+        CandidateWindowController.shared.show(
+            candidates: session.candidates,
+            selectedIndex: session.selectedIndex,
+            anchor: anchor,
+            owner: self
+        ) { [weak self] index in
+            self?.selectFromBar(index, client: client)
+        }
+    }
+
+    private func selectFromBar(_ index: Int, client: IMKTextInput) {
+        session.select(index)
         commit(into: client)
+    }
+
+    /// Fetches corrections off the keystroke path. The result is merged only if the
+    /// buffer has not moved on, so a slow fetch cannot show candidates for a token
+    /// the user has already finished.
+    private func requestCandidates() {
+        let roman = session.roman
+        let generation = session.generation
+        let limit = session.fetchLimit
+        let engine = self.engine
+        // IMK confines this controller to the main thread, and the only touch of it
+        // below is back on the main queue, so handing the reference across is safe.
+        nonisolated(unsafe) let controller = self
+
+        Self.candidateQueue.async {
+            let fetched = engine.compositionSuggestions(for: roman, limit: limit)
+            DispatchQueue.main.async {
+                controller.mergeCandidates(fetched, generation: generation)
+            }
+        }
+    }
+
+    /// The single point where the bar changes during a composition. An empty fetch
+    /// is not skipped: it is how the bar learns there is nothing left to offer and
+    /// takes itself down, rather than sitting there showing the previous word's
+    /// candidates.
+    private func mergeCandidates(_ fetched: [String], generation: Int) {
+        guard generation == session.generation, session.isActive else { return }
+        session.mergeCandidates(fetched, generation: generation)
+        guard let client = client() else { return }
+        presentCandidates(client)
     }
 }

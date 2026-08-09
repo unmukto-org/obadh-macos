@@ -57,6 +57,20 @@ whole active token is passed to the engine, so the full input scheme applies,
 including digits and the symbol keys documented in
 [obadh_engine](https://github.com/nsssayom/obadh_engine).
 
+A candidate bar follows the caret when the engine has alternatives to offer for the
+word being typed. The deterministic transliteration is always the first candidate
+and starts selected, so typing that ignores the bar commits what the engine
+produces and nothing else. The arrow keys, Tab, and Control-N or Control-P move
+through the candidates, Return or space commits the selected one, and Escape
+dismisses the bar. Number keys do not select candidates, because digits are part of
+the input scheme: `sonkha1` transliterates to সনখা১. Dragging the bar by the grip on
+its left holds it where it is dropped until the word is committed.
+
+The bar is an `NSPanel` that never becomes key, so keystrokes keep reaching the
+application being typed into. Its candidates come from the autocorrect lexicon in
+`Resources/ObadhModels`, read on a background queue so the FST search stays off the
+keystroke path.
+
 The bundle registers as one Bangla input source, declared by `TISIntendedLanguage`
 and `tsInputMethodCharacterRepertoireKey`, with a 16 pt square template menu-bar
 icon from `tsInputMethodIconFileKey`. It runs outside the App Sandbox, which is
@@ -66,9 +80,13 @@ required for Text Input Services to register it as an input source.
 
 ```
 rust/ObadhBridge/     staticlib shim that pins the engine's C ABI symbols
-Sources/InputMethod/  IMKServer bootstrap, ObadhInputController, Info.plist
+Sources/InputMethod/  IMKServer bootstrap, ObadhInputController, composition state
+Sources/CandidateWindow/  candidate bar panel, placement, and selection
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
-Resources/            app icon, branding, and the menu-bar icon
+Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
+Tests/ObadhTests/     placement, composition, and bundled-artifact tests
 scripts/              build, install, and packaging
 Config/               signing configuration and entitlements
 ```
+
+Run the tests with `xcodebuild -scheme Obadh test`.

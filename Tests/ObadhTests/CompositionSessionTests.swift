@@ -1,0 +1,112 @@
+import Testing
+
+/// A stand-in engine, so the composition rules are tested without the FST
+/// artifacts and without the timing of a real fetch.
+private final class FakeEngine: BanglaTypingEngine {
+    var transliterations: [String: String] = [:]
+    func transliterate(_ input: String) -> String { transliterations[input] ?? input }
+    func compositionSuggestions(for romanInput: String, limit: Int) -> [String] { [] }
+    func autosuggestSuggestions(for context: String, limit: Int) -> [String] { [] }
+}
+
+/// The invariant the candidate bar rests on: the deterministic word is always
+/// index 0 and selection always starts there, so typing that never touches an
+/// arrow key commits exactly what the engine's deterministic core produces.
+struct CompositionSessionTests {
+    private func session(_ transliterations: [String: String] = [:]) -> CompositionSession {
+        let engine = FakeEngine()
+        engine.transliterations = transliterations
+        return CompositionSession(engine: engine)
+    }
+
+    @Test func leadsWithTheDeterministicWordAndSelectsIt() {
+        let session = session(["ami": "আমি"])
+        session.append("a")
+        session.append("m")
+        session.append("i")
+
+        #expect(session.baseline == "আমি")
+        #expect(session.selectedIndex == 0)
+        #expect(session.selected == "আমি")
+    }
+
+    @Test func keepsTheDeterministicWordFirstWhenCorrectionsMergeBehindIt() {
+        let session = session(["manus": "মানুস"])
+        for character in "manus" { session.append(character) }
+        session.mergeCandidates(["মানুস", "মানুষ", "মানুশ"], generation: session.generation)
+
+        #expect(session.candidates.first == "মানুস")
+        #expect(session.candidates.contains("মানুষ"))
+        #expect(session.selected == "মানুস")   // untouched selection commits the baseline
+    }
+
+    @Test func dropsAFetchThatLandsAfterTheBufferMovedOn() {
+        let session = session(["manus": "মানুস", "manush": "মানুশ"])
+        for character in "manus" { session.append(character) }
+        let stale = session.generation
+        session.append("h")
+
+        session.mergeCandidates(["মানুস", "মানুষ"], generation: stale)
+
+        #expect(session.candidates == ["মানুশ"])
+    }
+
+    /// The fetch takes milliseconds, and the user may step off the baseline inside
+    /// that window. The merge must not move the highlight out from under them.
+    @Test func followsTheSelectedTextAcrossAMerge() {
+        let session = session(["manus": "মানুস"])
+        for character in "manus" { session.append(character) }
+        session.mergeCandidates(["মানুস", "মানুষ"], generation: session.generation)
+        session.moveSelection(by: 1)
+        #expect(session.selected == "মানুষ")
+
+        session.mergeCandidates(["মানুস", "মানুশ", "মানুষ"], generation: session.generation)
+        #expect(session.selected == "মানুষ")
+    }
+
+    @Test func resetsSelectionToTheBaselineOnTheNextKeystroke() {
+        let session = session(["manus": "মানুস", "manush": "মানুশ"])
+        for character in "manus" { session.append(character) }
+        session.mergeCandidates(["মানুস", "মানুষ"], generation: session.generation)
+        session.moveSelection(by: 1)
+
+        session.append("h")
+        #expect(session.selectedIndex == 0)
+        #expect(session.selected == "মানুশ")
+    }
+
+    @Test func commitsTheSelectedCandidateAndClears() {
+        let session = session(["manus": "মানুস"])
+        for character in "manus" { session.append(character) }
+        session.mergeCandidates(["মানুস", "মানুষ"], generation: session.generation)
+        session.moveSelection(by: 1)
+
+        #expect(session.takeCommit() == "মানুষ")
+        #expect(!session.isActive)
+        #expect(session.candidates.isEmpty)
+        #expect(session.takeCommit() == nil)
+    }
+
+    @Test func neverOffersMoreThanTheCandidateLimit() {
+        let session = session(["a": "আ"])
+        session.append("a")
+        session.mergeCandidates(["আ", "১", "২", "৩", "৪", "৫", "৬"], generation: session.generation)
+        #expect(session.candidates.count == CompositionSession.candidateLimit)
+    }
+
+    @Test func dropsDuplicatesAndEmptiesFromTheFetch() {
+        let session = session(["ami": "আমি"])
+        for character in "ami" { session.append(character) }
+        session.mergeCandidates(["আমি", "", "আমি", "আমরা"], generation: session.generation)
+        #expect(session.candidates == ["আমি", "আমরা"])
+    }
+
+    @Test func backspaceEmptiesTheBufferAndTheBar() {
+        let session = session(["a": "আ"])
+        session.append("a")
+        #expect(session.deleteBackward())
+        #expect(!session.isActive)
+        #expect(session.candidates.isEmpty)
+        #expect(!session.deleteBackward())
+    }
+}

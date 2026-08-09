@@ -13,6 +13,16 @@ settings:
     DEAD_CODE_STRIPPING: YES
     # Universal so the same artifact ships to Apple Silicon and Intel Macs.
     ARCHS: "$(ARCHS_STANDARD)"
+schemes:
+  Obadh:
+    build:
+      targets:
+        Obadh: all
+        ObadhTests: [test]
+    test:
+      targets: [ObadhTests]
+    run:
+      config: Release
 targets:
   Obadh:
     type: application
@@ -22,6 +32,11 @@ targets:
       - path: Resources/Assets.xcassets
       - path: Resources/MenuIcon.png
       - path: Resources/MenuIcon@2x.png
+      # Folder reference, so the ObadhModels/... subpaths the bridge looks up
+      # survive into the bundle instead of being flattened.
+      - path: Resources/ObadhModels
+        buildPhase: resources
+        type: folder
     settings:
       base:
         PRODUCT_NAME: Obadh
@@ -35,5 +50,33 @@ targets:
     dependencies:
       # Static-library xcframework (the engine's C ABI). Linked, not embedded.
       # Build it first: ./scripts/build-rust-xcframework.sh
+      - framework: Frameworks/ObadhBridge.xcframework
+        embed: false
+  ObadhTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ObadhTests
+      # The logic under test, compiled in directly: the input method is an
+      # application target, so there is no framework to import from.
+      - path: Sources/CandidateWindow/CandidatePlacement.swift
+      - path: Sources/CandidateWindow/CandidateSelection.swift
+      - path: Sources/InputMethod/CompositionSession.swift
+      - path: Sources/Engine/ObadhBridgeClient.swift
+      - path: Sources/Engine/BanglaTypingEngine.swift
+      - path: Sources/Engine/AutoInsertGate.swift
+      # The shipped artifacts, folder ref so the ObadhModels/... subpaths resolve
+      # the way they do in the app.
+      - path: Resources/ObadhModels
+        buildPhase: resources
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nsssayom.inputmethod.obadh.tests
+        GENERATE_INFOPLIST_FILE: YES
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    dependencies:
       - framework: Frameworks/ObadhBridge.xcframework
         embed: false
