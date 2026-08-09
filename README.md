@@ -77,9 +77,11 @@ The input source's menu in the menu bar has one item, Settings, which opens a pa
 for turning the bar on and off and for how many suggestions it shows. Settings are
 stored in `UserDefaults` and read on the next keystroke.
 
-The pane says "suggestions" where the code says "candidates". The code keeps
-InputMethodKit's word, since that is what the framework and the engine call them,
-and the pane uses the one a person typing Bangla would.
+The pane says "suggestions" where the code and the engine say "candidates", and
+its Autocorrect section covers only part of what the engine calls autocorrect.
+Both differences are deliberate. [docs/vocabulary.md](docs/vocabulary.md) is the
+mapping, including why "Show suggestions" has nothing to do with the engine's
+autosuggest.
 
 The process runs `LSBackgroundOnly`, so its activation policy is `.prohibited` and
 it can never be activated. That is what stops the candidate bar taking focus from
@@ -102,6 +104,7 @@ Sources/Settings/     the menu-bar settings pane and the preferences it reads
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
 Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
+docs/                 vocabulary mapping across the engine, obadh-ios, and this app
 scripts/              build, install, and packaging
 Config/               signing configuration and entitlements
 ```
