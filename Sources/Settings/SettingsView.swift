@@ -19,6 +19,11 @@ struct SettingsView: View {
     @AppStorage(ObadhPreferences.autoInsertEnabledKey)
     private var autoInsertEnabled = ObadhPreferences.defaultAutoInsertEnabled
 
+    private let learnedWords = LearnedWordStore()
+    /// Shown next to Reset so the button is not blind. Autocorrect learns words
+    /// silently, and this row is the only place that state is visible or undoable.
+    @State private var learnedWordCount = 0
+
     var body: some View {
         // Labels only, no explanatory subtitles. Apple's own toggles in this pane
         // ("Correct spelling automatically", "Capitalize words automatically",
@@ -40,17 +45,42 @@ struct SettingsView: View {
                 // The wording macOS itself uses, in Keyboard settings.
                 Toggle("Correct spelling automatically", isOn: $autoInsertEnabled)
                     .disabled(!candidateBarEnabled)
+
+                // "Learned" is AppKit's own word for this: its text menus offer
+                // "Learn Spelling" and "Ignore Spelling".
+                LabeledContent("Learned words") {
+                    HStack(spacing: 10) {
+                        Text(learnedWordCount.formatted())
+                            .foregroundStyle(.secondary)
+                        Button("Reset") {
+                            learnedWords.clear()
+                            learnedWordCount = 0
+                        }
+                        .disabled(learnedWordCount == 0)
+                    }
+                }
             } header: {
                 Text("Autocorrect")
             } footer: {
                 // The one thing worth a line: it is the only way to refuse a
                 // correction, and nothing on screen would suggest it.
-                Text("Press the left arrow to keep your own spelling.")
+                Text("Press the left arrow to keep your own spelling. Obadh learns that word and stops correcting it.")
             }
         }
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+        // Refreshed when the window becomes key, not only onAppear. The settings
+        // window is kept and reused, so onAppear fires once for the life of the
+        // process and the count would be whatever it was the first time.
+        .onAppear(perform: refreshLearnedWordCount)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            refreshLearnedWordCount()
+        }
+    }
+
+    private func refreshLearnedWordCount() {
+        learnedWordCount = learnedWords.protectedWords().count
     }
 }
 
