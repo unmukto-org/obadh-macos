@@ -17,6 +17,9 @@ import Foundation
 /// is discarded rather than shown against the wrong token.
 final class CompositionSession {
     private let engine: BanglaTypingEngine
+    /// Read fresh each time rather than captured, so changing it in Settings
+    /// applies to the very next keystroke without reloading the input method.
+    private let candidateLimit: () -> Int
 
     private(set) var roman = ""
     /// Deterministic baseline first, then corrections. Empty when nothing is composed.
@@ -24,13 +27,12 @@ final class CompositionSession {
     private(set) var selectedIndex = 0
     private(set) var generation = 0
 
-    /// How many candidates the bar shows. Fixed until the settings menu lands.
-    /// Five is what the real artifacts support: against `bn.fst`, ranking past the
-    /// third or fourth entry falls off into skeleton-vowel-drop noise.
-    static let candidateLimit = 5
-
-    init(engine: BanglaTypingEngine) {
+    init(
+        engine: BanglaTypingEngine,
+        candidateLimit: @escaping () -> Int = { ObadhPreferences.candidateCount }
+    ) {
         self.engine = engine
+        self.candidateLimit = candidateLimit
     }
 
     var isActive: Bool { !roman.isEmpty }
@@ -47,7 +49,7 @@ final class CompositionSession {
 
     /// One extra over what is shown, so the deterministic entry never crowds a
     /// correction out of the bar.
-    var fetchLimit: Int { Self.candidateLimit + 1 }
+    var fetchLimit: Int { candidateLimit() + 1 }
 
     // MARK: Buffer
 
@@ -102,7 +104,7 @@ final class CompositionSession {
         for text in fetched where !text.isEmpty {
             guard seen.insert(text).inserted else { continue }
             merged.append(text)
-            if merged.count == Self.candidateLimit { break }
+            if merged.count == candidateLimit() { break }
         }
 
         // Selection is by text, not index: the user may have stepped off the

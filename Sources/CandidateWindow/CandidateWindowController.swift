@@ -47,8 +47,10 @@ final class CandidateWindowController {
         onSelect: @escaping (Int) -> Void
     ) {
         // Nothing to choose between: the marked text already shows the baseline,
-        // so a one-cell bar would only repeat it.
-        guard candidates.count > 1 else {
+        // so a one-cell bar would only repeat it. Turned off in Settings counts the
+        // same way, and is checked here as well as at the fetch so a bar already on
+        // screen when the setting flips cannot linger.
+        guard ObadhPreferences.candidateBarEnabled, candidates.count > 1 else {
             hide(owner: owner)
             return
         }

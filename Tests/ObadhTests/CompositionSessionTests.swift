@@ -13,10 +13,13 @@ private final class FakeEngine: BanglaTypingEngine {
 /// index 0 and selection always starts there, so typing that never touches an
 /// arrow key commits exactly what the engine's deterministic core produces.
 struct CompositionSessionTests {
-    private func session(_ transliterations: [String: String] = [:]) -> CompositionSession {
+    private func session(
+        _ transliterations: [String: String] = [:],
+        candidateLimit: Int = ObadhPreferences.defaultCandidateCount
+    ) -> CompositionSession {
         let engine = FakeEngine()
         engine.transliterations = transliterations
-        return CompositionSession(engine: engine)
+        return CompositionSession(engine: engine, candidateLimit: { candidateLimit })
     }
 
     @Test func leadsWithTheDeterministicWordAndSelectsIt() {
@@ -87,11 +90,13 @@ struct CompositionSessionTests {
         #expect(session.takeCommit() == nil)
     }
 
-    @Test func neverOffersMoreThanTheCandidateLimit() {
-        let session = session(["a": "আ"])
+    @Test(arguments: ObadhPreferences.candidateCountRange)
+    func neverOffersMoreThanTheConfiguredCandidateCount(limit: Int) {
+        let session = session(["a": "আ"], candidateLimit: limit)
         session.append("a")
         session.mergeCandidates(["আ", "১", "২", "৩", "৪", "৫", "৬"], generation: session.generation)
-        #expect(session.candidates.count == CompositionSession.candidateLimit)
+        #expect(session.candidates.count == limit)
+        #expect(session.fetchLimit == limit + 1)
     }
 
     @Test func dropsDuplicatesAndEmptiesFromTheFetch() {

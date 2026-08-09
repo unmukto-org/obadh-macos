@@ -54,6 +54,35 @@ final class ObadhInputController: IMKInputController {
         commitActive(sender)
     }
 
+    // MARK: Menu
+
+    /// The menu under the input source in the menu bar. One item: everything it
+    /// could hold is in the settings window, and a duplicate toggle here would be a
+    /// second place for the same switch to disagree with itself.
+    ///
+    /// `Settings…` rather than `Preferences…` because that is what macOS has called
+    /// it since Ventura, and because the system's own item three rows below in this
+    /// same menu reads `Open Keyboard Settings…`. No icon: the only glyphs in that
+    /// menu belong to the panels their items open.
+    ///
+    /// The action is IMK's own `showPreferences:`, which is the selector Text Input
+    /// Services routes from this menu.
+    override func menu() -> NSMenu! {
+        let menu = NSMenu(title: "Obadh")
+        let settings = NSMenuItem(
+            title: "Settings…",
+            action: #selector(showPreferences(_:)),
+            keyEquivalent: ""
+        )
+        settings.target = self
+        menu.addItem(settings)
+        return menu
+    }
+
+    override func showPreferences(_ sender: Any!) {
+        SettingsWindowController.shared.show()
+    }
+
     // MARK: Input
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -242,6 +271,9 @@ final class ObadhInputController: IMKInputController {
     /// buffer has not moved on, so a slow fetch cannot show candidates for a token
     /// the user has already finished.
     private func requestCandidates() {
+        // Turned off in Settings, so skip the lexicon search entirely rather than
+        // fetching candidates for a bar that will not be shown.
+        guard ObadhPreferences.candidateBarEnabled else { return }
         let roman = session.roman
         let generation = session.generation
         let limit = session.fetchLimit

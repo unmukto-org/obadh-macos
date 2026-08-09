@@ -71,6 +71,22 @@ application being typed into. Its candidates come from the autocorrect lexicon i
 `Resources/ObadhModels`, read on a background queue so the FST search stays off the
 keystroke path.
 
+## Settings
+
+The input source's menu in the menu bar has one item, Settings, which opens a pane
+for turning the bar on and off and for how many suggestions it shows. Settings are
+stored in `UserDefaults` and read on the next keystroke.
+
+The pane says "suggestions" where the code says "candidates". The code keeps
+InputMethodKit's word, since that is what the framework and the engine call them,
+and the pane uses the one a person typing Bangla would.
+
+The process runs `LSBackgroundOnly`, so its activation policy is `.prohibited` and
+it can never be activated. That is what stops the candidate bar taking focus from
+the application being typed into, but it also means a window this process opens
+never becomes key. `SettingsWindowController` raises the policy to `.accessory`
+while the settings window is open and drops it back when the window closes.
+
 The bundle registers as one Bangla input source, declared by `TISIntendedLanguage`
 and `tsInputMethodCharacterRepertoireKey`, with a 16 pt square template menu-bar
 icon from `tsInputMethodIconFileKey`. It runs outside the App Sandbox, which is
@@ -82,6 +98,7 @@ required for Text Input Services to register it as an input source.
 rust/ObadhBridge/     staticlib shim that pins the engine's C ABI symbols
 Sources/InputMethod/  IMKServer bootstrap, ObadhInputController, composition state
 Sources/CandidateWindow/  candidate bar panel, placement, and selection
+Sources/Settings/     the menu-bar settings pane and the preferences it reads
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
 Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
