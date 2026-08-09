@@ -28,7 +28,7 @@ struct DetailedCorrection: Equatable {
     let frequency: UInt64
 }
 
-/// The client-owned auto-insert policy on the engine's 0.9.0 primitives
+/// The client-owned auto-insert policy on the engine's 0.9.x primitives
 /// (`suggest_detailed` + `word_frequency`), per the settled architecture: the
 /// engine ships provenance, the client owns the decision.
 ///
