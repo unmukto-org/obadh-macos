@@ -115,3 +115,28 @@ struct CompositionSessionTests {
         #expect(!session.deleteBackward())
     }
 }
+
+/// Punctuation and bare digits are not words: no lexicon search for them, and
+/// nothing letter-less enters the personal word store.
+///
+/// Engine 0.9.1 also stopped returning corrections for such tokens (obadh_engine#34),
+/// so this is now the cheaper path rather than the only thing standing between a
+/// comma and four unrelated Bangla words.
+struct WordLikeTokenTests {
+    private func session(_ text: String) -> CompositionSession {
+        let engine = FakeEngine()
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in text { session.append(character) }
+        return session
+    }
+
+    @Test(arguments: [",", ".", "?", "!", "-", "()", "1", "2011", "^"])
+    func punctuationAndDigitsAreNotWords(token: String) {
+        #expect(!session(token).isWordLike)
+    }
+
+    @Test(arguments: ["amar", "a", "sonkha1", "obadh.com", "banhla"])
+    func anythingWithALetterIsAWord(token: String) {
+        #expect(session(token).isWordLike)
+    }
+}

@@ -43,6 +43,25 @@ final class CompositionSession {
 
     var isActive: Bool { !roman.isEmpty }
 
+    /// Whether the active token is a word, rather than punctuation or bare digits.
+    ///
+    /// Two things use this. The bar does not ask the lexicon about a token with no
+    /// letters in it, which saves an FST traversal per punctuation keystroke, and
+    /// nothing letter-less is ever learned as a personal word.
+    ///
+    /// It began as a correctness fix: engine 0.9.0 answered `,` `.` `?` `!` `-`
+    /// `()` and a lone `1` with অং, অ, অঃ, অফ behind the baseline, because its
+    /// edit-distance channel ran on every baseline and the shortest lexicon words
+    /// sit inside the edit radius of a one-character token. Engine 0.9.1 gates that
+    /// channel on the baseline containing a Bangla letter, so those tokens now come
+    /// back with no corrections at all (obadh_engine#34, verified here). This stays
+    /// as the cheaper path, not as a workaround.
+    ///
+    /// If the client ever offers the literal Roman as a candidate (`2011` alongside
+    /// ২০১১), this is the gate that has to be relaxed. The engine declined to return
+    /// the literal itself, on the grounds that what to show is the client's call.
+    var isWordLike: Bool { roman.contains(where: \.isLetter) }
+
     /// What the marked text shows: always the deterministic transliteration, never
     /// the selected candidate, so the inline preview matches the engine and the bar
     /// is where alternatives live.

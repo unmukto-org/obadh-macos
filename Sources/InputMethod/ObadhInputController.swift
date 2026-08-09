@@ -192,6 +192,11 @@ final class ObadhInputController: IMKInputController {
             CandidateWindowController.shared.endComposition(owner: self)
             return
         }
+        // Punctuation and bare digits get no bar, and no lexicon search either.
+        guard session.isWordLike else {
+            CandidateWindowController.shared.hide(owner: self)
+            return
+        }
         requestCandidates()
     }
 
@@ -227,6 +232,11 @@ final class ObadhInputController: IMKInputController {
     private func commit(into client: IMKTextInput, trailing: String = "") {
         let typed = session.baseline
         let wasArmed = session.armedCorrection != nil
+        // Captured before the commit clears it. Punctuation and bare digits are not
+        // words and must not enter the learned store: measured, committing a comma
+        // three times put "," in it and pushed it over the protection threshold,
+        // which then shows up in the Learned words count in Settings.
+        let wasWordLike = session.isWordLike
         guard let committed = session.takeCommit() else {
             if !trailing.isEmpty { client.insertText(trailing, replacementRange: notFound) }
             return
@@ -238,7 +248,9 @@ final class ObadhInputController: IMKInputController {
         // back over one that was offered is the strong signal: it is the user saying
         // "no, I meant this". There is no after-the-fact undo to carry that signal
         // instead, so the arrow keys are where word protection is earned.
-        learn(committed, keep: wasArmed && committed == typed)
+        if wasWordLike {
+            learn(committed, keep: wasArmed && committed == typed)
+        }
         CandidateWindowController.shared.endComposition(owner: self)
     }
 
@@ -312,7 +324,7 @@ final class ObadhInputController: IMKInputController {
     private func requestCandidates() {
         // Turned off in Settings, so skip the lexicon search entirely rather than
         // fetching candidates for a bar that will not be shown.
-        guard ObadhPreferences.candidateBarEnabled else { return }
+        guard ObadhPreferences.candidateBarEnabled, session.isWordLike else { return }
         let roman = session.roman
         let generation = session.generation
         let limit = session.fetchLimit
