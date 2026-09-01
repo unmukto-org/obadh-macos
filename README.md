@@ -71,7 +71,7 @@ the input scheme: `sonkha1` transliterates to সনখা১. Dragging the bar 
 its left holds it where it is dropped until the word is committed.
 
 For a token with no letters in it that the engine changes, the bar offers what was
-typed alongside the Bangla: `2011` beside ২০১১, `.` beside ।, `10:30` beside ১০ঃ৩০.
+typed alongside the Bangla: `2011` beside ২০১১, `.` beside ।, `10:30` beside ১০:৩০.
 The Bangla is still what space inserts, and one press of the right arrow takes the
 other. Fourteen non-letter characters transform (`$` `.` `:` `^` and the digits);
 the other 28 pass through unchanged and get no bar, since there is nothing to

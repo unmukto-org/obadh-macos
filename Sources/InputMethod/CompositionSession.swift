@@ -72,8 +72,10 @@ final class CompositionSession {
     /// This is the only way to type a Latin digit, a colon or a dollar sign without
     /// switching input source. Measured against the engine: 14 non-letter characters
     /// transform (`$` `.` `:` `^` and `0`-`9`), the other 28 pass through untouched.
-    /// So `10:30` becomes ১০ঃ৩০ and `$5` becomes ৳৫ with no way back, while `,` `?`
-    /// `-` `!` come out as themselves and have nothing worth offering.
+    /// So `10:30` becomes ১০:৩০ and `$5` becomes ৳৫ with no way back, while `,` `?`
+    /// `-` `!` come out as themselves and have nothing worth offering. (Engine 0.9.2
+    /// keeps a colon between digits literal, so a clock time only changes its digits
+    /// now; the literal is still the only route to Latin ones.)
     ///
     /// Word-like tokens are excluded on purpose. Nobody wants Latin `amar` offered
     /// beside আমার, and a literal there would push a real correction out of the bar.
