@@ -190,7 +190,10 @@ struct OnboardingView: View {
                 return
             }
 
-            switch await InputSourceInstaller.setUp(bundleURL: SystemInstall.destinationURL) {
+            // Register the copy that is actually installed: this one when setup is
+            // re-run from an Input Methods directory, the system copy otherwise.
+            let installed = SystemInstall.isInstalledCopy() ? Bundle.main.bundleURL : SystemInstall.destinationURL
+            switch await InputSourceInstaller.setUp(bundleURL: installed) {
             case .ready:
                 await confirmAdded()
             case .awaitingApproval:
@@ -203,8 +206,6 @@ struct OnboardingView: View {
         }
     }
 
-    /// Wait for macOS's consent dialog to be answered.
-    ///
     /// Wait for macOS's consent dialog to be answered.
     ///
     /// The check is asked of a FRESH process, which is the whole trick. A process's

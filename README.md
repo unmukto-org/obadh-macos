@@ -4,9 +4,9 @@ Obadh is a macOS input method for typing Bangla in Roman letters. It runs as a
 system input source through InputMethodKit, so it works in any application that
 accepts text.
 
-The transliteration is done by [obadh_engine](https://github.com/nsssayom/obadh_engine),
+The transliteration is done by [obadh_engine](https://github.com/unmukto-org/obadh_engine),
 a Rust engine, through its C ABI. The layer that talks to the engine is shared with
-[obadh-ios](https://github.com/nsssayom/obadh-ios): both use the same `ObadhBridgeClient`
+[obadh-ios](https://github.com/unmukto-org/obadh-ios): both use the same `ObadhBridgeClient`
 and auto-insert logic, so the two apps behave the same way against the engine.
 
 ## Requirements
@@ -49,9 +49,8 @@ The first eventually makes Text Input Services drop the input source; the second
 takes the input method connection name from the copy the system owns. Either way
 every keystroke is swallowed until it is repaired.
 
-Local development uses a dev-signed build. For distribution, `scripts/package.sh`
-produces a Developer-ID signed, notarized disk image containing an app that installs
-itself. See Distribution below.
+Local development uses a dev-signed build under the hardened runtime, the same
+restrictions a released copy runs under. See Distribution below for releases.
 
 ## How it works
 
@@ -59,7 +58,7 @@ itself. See Distribution below.
 transliteration as marked (underlined) text, committing it on space or return. The
 whole active token is passed to the engine, so the full input scheme applies,
 including digits and the symbol keys documented in
-[obadh_engine](https://github.com/nsssayom/obadh_engine).
+[obadh_engine](https://github.com/unmukto-org/obadh_engine).
 
 A candidate bar follows the caret when the engine has alternatives to offer for the
 word being typed. The deterministic transliteration is always the first candidate
@@ -107,8 +106,11 @@ required for Text Input Services to register it as an input source.
 
 ## Distribution
 
-`scripts/package.sh` builds `Obadh-<version>.dmg`: a notarized `Obadh.app` that
-installs itself. There is no installer package.
+`scripts/package.sh` builds `dist/Obadh.dmg`: a Developer ID signed, notarized and
+stapled `Obadh.app` that installs itself, in a disk image that is signed, notarized
+and stapled too. There is no installer package. `scripts/publish.sh` attaches it to a
+GitHub Release and updates the Homebrew cask. [docs/releasing.md](docs/releasing.md)
+has the one-time setup and the steps for each release.
 
 Opened from anywhere outside an Input Methods directory, the app shows first-run
 setup, copies itself to `/Library/Input Methods` behind the standard admin prompt,
@@ -122,9 +124,12 @@ whenever the user gives it, and a process's view of the input source list is cac
 so setup asks a freshly launched copy of itself (`Obadh --select`) whether the
 source is enabled yet. Polling in-process reports the old answer forever.
 
+Installed with Homebrew, the app goes to `~/Library/Input Methods` instead, and the
+cask registers it; the input source is then added in Keyboard settings.
+
 Distribution needs a Developer ID Application certificate and a notarytool
-credential, both of which require a paid Apple Developer Program membership. A
-Developer ID Installer certificate is not needed, since nothing here is a `.pkg`.
+credential. A Developer ID Installer certificate is not needed, since nothing here
+is a `.pkg`.
 
 ## Project layout
 
@@ -137,8 +142,9 @@ Sources/Onboarding/   first-run setup, self-install, and input-source registrati
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
 Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
-docs/                 vocabulary mapping across the engine, obadh-ios, and this app
-scripts/              build, install, and packaging
+docs/                 vocabulary mapping, and how to release
+packaging/homebrew/   the Homebrew cask, filled in by scripts/publish.sh
+scripts/              build, install, packaging, and publishing
 Config/               signing configuration and entitlements
 ```
 

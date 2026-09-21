@@ -19,7 +19,9 @@ import Foundation
 /// app on the retry loop below with `dispatch_assert_queue_fail`.
 @MainActor
 enum InputSourceInstaller {
-    static let inputSourceID = "com.nsssayom.inputmethod.obadh"
+    /// An input method's source ID is its bundle identifier, so read it rather than
+    /// repeat it: a rename then cannot leave this looking for the old one.
+    static let inputSourceID = Bundle.main.bundleIdentifier ?? "org.unmukto.inputmethod.obadh"
 
     enum SetupResult: Equatable {
         case ready

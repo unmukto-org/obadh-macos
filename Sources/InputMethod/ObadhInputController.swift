@@ -25,7 +25,7 @@ final class ObadhInputController: IMKInputController {
     /// Autocorrect costs milliseconds per traversal, so it runs here rather than on
     /// the keystroke. Serial, so fetches stay in order and at most one runs at a time.
     private static let candidateQueue = DispatchQueue(
-        label: "com.nsssayom.inputmethod.obadh.candidates",
+        label: "org.unmukto.inputmethod.obadh.candidates",
         qos: .userInitiated
     )
 
