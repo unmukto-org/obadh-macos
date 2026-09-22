@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Publish the disk image that scripts/package.sh built: tag the release, upload
-# Obadh.dmg to a GitHub Release on unmukto-org/obadh-macos, check the permanent
-# download link serves it, and update the Homebrew cask in unmukto-org/homebrew-tap.
+# Obadh.dmg to a GitHub Release on unmukto-org/obadh-macos, and check the permanent
+# download link serves it.
 #
 #   ./scripts/publish.sh [notes.md]
 #
-# Every public step asks first and does nothing without a "y".
+# The public step asks first and does nothing without a "y".
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 
 REPO="unmukto-org/obadh-macos"
-TAP="unmukto-org/homebrew-tap"
 DMG="$ROOT/dist/Obadh.dmg"
-APP="$ROOT/dist/Obadh.app"
+APP="$ROOT/dist/Install Obadh.app"
 NOTES="${1:-}"
 LATEST_URL="https://github.com/$REPO/releases/latest/download/Obadh.dmg"
 
@@ -58,18 +57,6 @@ served="$(curl -fsSL "$LATEST_URL" | shasum -a 256 | awk '{print $1}')"
 [ "$served" = "$SHA" ] || fail "the latest link serves $served, not $SHA"
 echo "    serves this build"
 
-# 3. The Homebrew cask.
-confirm "Update the obadh cask in $TAP to $VERSION and push it?"
-TAPDIR="$(mktemp -d)/homebrew-tap"
-gh repo clone "$TAP" "$TAPDIR" -- -q
-mkdir -p "$TAPDIR/Casks"
-sed -e "s/^  version \".*\"/  version \"$VERSION\"/" \
-    -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" \
-    packaging/homebrew/obadh.rb > "$TAPDIR/Casks/obadh.rb"
-git -C "$TAPDIR" add Casks/obadh.rb
-git -C "$TAPDIR" commit -q -m "obadh $VERSION"
-git -C "$TAPDIR" push -q origin HEAD:main
 echo
 echo "Published Obadh $VERSION."
 echo "  $LATEST_URL"
-echo "  brew install --cask unmukto-org/tap/obadh"

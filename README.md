@@ -35,9 +35,11 @@ and runs `xcodegen generate`. For signing, copy
 A macOS input method lives in a system input-methods directory.
 
 ```bash
-sudo chmod -R 777 "/Library/Input Methods"   # once, so later installs need no sudo
-./scripts/install-local.sh                    # build, install to /Library/Input Methods, reload
+./scripts/install-local.sh    # build, install to /Library/Input Methods, reload (asks for sudo)
 ```
+
+Or build the disk image with `./scripts/package.sh --local` and run the installer
+on it, which is what a user does.
 
 `install-local.sh` updates the bundle in place and calls `Obadh --register`, which
 registers the input source through `TISRegisterInputSource` so it is usable
@@ -106,26 +108,59 @@ required for Text Input Services to register it as an input source.
 
 ## Distribution
 
-`scripts/package.sh` builds `dist/Obadh.dmg`: a Developer ID signed, notarized and
-stapled `Obadh.app` that installs itself, in a disk image that is signed, notarized
-and stapled too. There is no installer package. `scripts/publish.sh` attaches it to a
-GitHub Release and updates the Homebrew cask. [docs/releasing.md](docs/releasing.md)
+`scripts/package.sh` builds `dist/Obadh.dmg`, which holds one app, the installer
+`Install Obadh.app`. The installer carries the input method, `Obadh.app`, in
+`Contents/Helpers`. The input method, the installer and the disk image are each
+Developer ID signed, notarized and stapled. There is no installer package. `scripts/publish.sh` attaches it to a
+GitHub Release. [docs/releasing.md](docs/releasing.md)
 has the one-time setup and the steps for each release.
 
-Opened from anywhere outside an Input Methods directory, the app shows first-run
-setup, copies itself to `/Library/Input Methods` behind the standard admin prompt,
-and registers, enables and selects the input source. The copy inside an Input
-Methods directory is the input method itself. The bundle's own path decides which
-role a launch takes, so a stray double-click cannot take the connection name from
-the running input method.
+Inside the disk image the installer sits over a background that says
+to double-click it, and there is no Applications shortcut to drag it to.
+`packaging/dmg-settings.py` is the window layout, written by
+[dmgbuild](https://github.com/dmgbuild/dmgbuild) rather than by scripting Finder,
+and `scripts/render-dmg-background.swift` draws the background.
 
-Enabling an input source makes macOS ask the user to allow it. That answer arrives
-whenever the user gives it, and a process's view of the input source list is cached,
-so setup asks a freshly launched copy of itself (`Obadh --select`) whether the
-source is enabled yet. Polling in-process reports the old answer forever.
+The installer (`Sources/Installer`) is an ordinary app named Obadh. They are two
+bundles because macOS's Allow prompt reads "Allow <requesting app> to enable
+<input source>" and takes both names from `CFBundleName`; as one bundle, the prompt
+named বাংলা (অবাধ) twice.
 
-Installed with Homebrew, the app goes to `~/Library/Input Methods` instead, and the
-cask registers it; the input source is then added in Keyboard settings.
+Opened, the installer compares the version it carries with the one in
+`/Library/Input Methods` and offers what fits: add Obadh, update it, reinstall it,
+install this version over a newer one, turn it on for the current account (which
+needs no password), or uninstall it. Uninstalling turns Obadh off for the current
+account, switching to another source first, and removes the bundle for everyone.
+Settings and learned words stay in each user's preferences, as an app's do.
+
+The privileged part is one shell script behind the standard admin prompt. It keeps
+`/Library/Input Methods` owned by root and not writable by anyone else, refuses a
+symbolic link, checks the carried input method's signature against the team and
+bundle ID before touching anything, and updates an existing install in place,
+syncing files into the existing bundle directory rather than deleting it: deleting
+and recreating the registered bundle made Text Input Services drop the source. The
+installed copy is made root's, loses the quarantine mark the download put on it,
+and has its signature verified again.
+
+The script also registers the input method as root, in the logged-in user's
+session. The Allow prompt is drawn by the Keyboard pane of System Settings, which
+looks the source up in the system-wide cache,
+`/System/Library/Caches/com.apple.IntlDataCache.le.kbdx`, and only a registration
+made as root updates it. Registered only as the user, the pane cannot find the
+source, logs "Invalid value on inputSourceToBeEnabled", and no prompt appears,
+although `TISEnableInputSource` returns success. The request to enable it is then
+made as the user.
+
+Questions about the source's state (status, select, disable) run in a fresh copy
+of the installer with a helper argument and a timeout, because a process's view of
+the input source list is cached: the process that asked first goes on reporting
+the old answer forever. After about 15 seconds without an answer, setup offers to
+ask again, which covers Don't Allow and a prompt lost behind a window. Every step
+is logged: `log stream --predicate 'subsystem == "org.unmukto.obadh"'`.
+
+The input method itself starts, or registers, only as
+`/Library/Input Methods/Obadh.app`, so a stray launch, including from inside the
+installer, cannot take the input method connection name from the running one.
 
 Distribution needs a Developer ID Application certificate and a notarytool
 credential. A Developer ID Installer certificate is not needed, since nothing here
@@ -138,12 +173,12 @@ rust/ObadhBridge/     staticlib shim that pins the engine's C ABI symbols
 Sources/InputMethod/  IMKServer bootstrap, ObadhInputController, composition state
 Sources/CandidateWindow/  candidate bar panel, placement, and selection
 Sources/Settings/     the menu-bar settings pane and the preferences it reads
-Sources/Onboarding/   first-run setup, self-install, and input-source registration
+Sources/Installer/    the installer app: first-run setup and the privileged copy
+Sources/Shared/       input-source registration, used by both apps
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
 Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
 docs/                 vocabulary mapping, and how to release
-packaging/homebrew/   the Homebrew cask, filled in by scripts/publish.sh
 scripts/              build, install, packaging, and publishing
 Config/               signing configuration and entitlements
 ```

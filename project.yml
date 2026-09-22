@@ -21,6 +21,7 @@ schemes:
     build:
       targets:
         Obadh: all
+        Installer: all
         ObadhTests: [test]
     test:
       targets: [ObadhTests]
@@ -32,6 +33,8 @@ targets:
     platform: macOS
     sources:
       - path: Sources
+        excludes:
+          - "Installer/**"
       - path: Resources/Assets.xcassets
       - path: Resources/MenuIcon.png
       - path: Resources/MenuIcon@2x.png
@@ -55,6 +58,34 @@ targets:
       # Build it first: ./scripts/build-rust-xcframework.sh
       - framework: Frameworks/ObadhBridge.xcframework
         embed: false
+  # The app on the disk image. A separate bundle from the input method so macOS
+  # names them apart: the Allow prompt reads "Allow <this app> to enable <input
+  # source>", and both names come from CFBundleName. It carries the input method in
+  # Contents/Helpers and copies it into /Library/Input Methods.
+  Installer:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Installer
+      - path: Sources/Shared
+      - path: Resources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: Install Obadh
+        PRODUCT_BUNDLE_IDENTIFIER: org.unmukto.obadh.installer
+        INFOPLIST_FILE: Sources/Installer/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/Obadh.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    dependencies:
+      - target: Obadh
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
   ObadhTests:
     type: bundle.unit-test
     platform: macOS

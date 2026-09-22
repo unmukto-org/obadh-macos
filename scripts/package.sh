@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build dist/Obadh.dmg: a Developer ID signed, notarized and stapled Obadh.app that
-# installs itself, inside a signed, notarized and stapled disk image.
+# Build dist/Obadh.dmg: the installer, Install Obadh.app, inside a disk image.
+# The installer carries the input method, Obadh.app, in Contents/Helpers. The input
+# method, the installer and the disk image are each Developer ID signed, notarized
+# and stapled.
 #
 #   ./scripts/package.sh           the release build (needs the one-time setup in
 #                                  docs/releasing.md: a Developer ID Application
@@ -24,7 +26,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 TEAM_ID="YRBZTPZS42"
 PROFILE="${OBADH_NOTARY_PROFILE:-obadh-notary}"
 DIST="$ROOT/dist"
-APP="$DIST/Obadh.app"
+APP="$DIST/Install Obadh.app"
+INPUT_METHOD="$APP/Contents/Helpers/Obadh.app"
 DMG="$DIST/Obadh.dmg"
 ENTITLEMENTS="$ROOT/Config/Obadh.entitlements"
 LOCAL=0
@@ -55,7 +58,7 @@ if [ "$LOCAL" -eq 1 ]; then
   echo "==> LOCAL build: development signature, not notarized, this Mac only"
   xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
     -destination "generic/platform=macOS" -derivedDataPath build/dd build | tail -1
-  cp -R build/dd/Build/Products/Release/Obadh.app "$APP"
+  cp -R "build/dd/Build/Products/Release/Install Obadh.app" "$APP"
 else
   IDENTITY="$(security find-identity -v -p codesigning \
     | awk -F'"' -v team="($TEAM_ID)" '/Developer ID Application/ && index($2, team) {print $2; exit}')"
@@ -68,24 +71,37 @@ else
   echo "==> building…"
   xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
     -destination "generic/platform=macOS" -derivedDataPath build/dd build CODE_SIGNING_ALLOWED=NO | tail -1
-  cp -R build/dd/Build/Products/Release/Obadh.app "$APP"
+  cp -R "build/dd/Build/Products/Release/Install Obadh.app" "$APP"
 
-  echo "==> signing the app (hardened runtime, secure timestamp)…"
+  # Inside out: the input method first, since signing the installer seals what is
+  # inside it. The input method is notarized and stapled on its own, before it is
+  # sealed in, because the installer copies it out to /Library/Input Methods and it
+  # runs from there alone, so it has to carry its own ticket.
+  echo "==> signing the input method (hardened runtime, secure timestamp)…"
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$INPUT_METHOD"
+  ditto -c -k --keepParent "$INPUT_METHOD" "$DIST/Obadh-input-method.zip"
+  notarize "$DIST/Obadh-input-method.zip"
+  rm -f "$DIST/Obadh-input-method.zip"
+  xcrun stapler staple "$INPUT_METHOD"
+  xcrun stapler validate "$INPUT_METHOD"
+
+  echo "==> signing the installer…"
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
 fi
 
-echo "==> verifying the app signature…"
+echo "==> verifying signatures…"
 codesign --verify --strict --deep --verbose=1 "$APP"
-[[ "$(codesign -dv "$APP" 2>&1)" == *"(runtime)"* ]] || fail "the app is not signed with the hardened runtime"
+for bundle in "$APP" "$INPUT_METHOD"; do
+  [[ "$(codesign -dv "$bundle" 2>&1)" == *"(runtime)"* ]] \
+    || fail "$(basename "$bundle") is not signed with the hardened runtime"
+done
 
 if [ "$LOCAL" -eq 0 ]; then
-  # The app is notarized and stapled on its own, not only inside the disk image. It
-  # copies itself to /Library/Input Methods, and that copy has to carry its own
-  # ticket, or Gatekeeper would need to go online the first time it runs there.
-  ditto -c -k --keepParent "$APP" "$DIST/Obadh-app.zip"
-  notarize "$DIST/Obadh-app.zip"
-  rm -f "$DIST/Obadh-app.zip"
+  ditto -c -k --keepParent "$APP" "$DIST/Obadh-installer.zip"
+  notarize "$DIST/Obadh-installer.zip"
+  rm -f "$DIST/Obadh-installer.zip"
   xcrun stapler staple "$APP"
   xcrun stapler validate "$APP"
   spctl --assess --type execute --verbose=2 "$APP"
@@ -94,12 +110,24 @@ fi
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 
 echo "==> building the disk image…"
-STAGE="$DIST/dmg"; mkdir -p "$STAGE"
-cp -R "$APP" "$STAGE/Obadh.app"
-# No /Applications shortcut: the app is not meant to go there. Opening it runs setup,
-# which puts it in /Library/Input Methods.
-hdiutil create -volname "Obadh $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
+# dmgbuild writes the window layout directly, rather than scripting Finder, so the
+# result is the same on every run and needs no automation permission. Pinned.
+VENV="$ROOT/build/dmgbuild-venv"
+if ! "$VENV/bin/dmgbuild" --help >/dev/null 2>&1; then
+  python3 -m venv "$VENV"
+  "$VENV/bin/pip" install -q --disable-pip-version-check dmgbuild==1.6.7
+fi
+"$VENV/bin/dmgbuild" -s packaging/dmg-settings.py \
+  -D app="$APP" -D background="$ROOT/Resources/DiskImage/background.tiff" \
+  "Obadh" "$DMG" >/dev/null
+
+# Check the copy people actually open, the one inside the disk image. Finder
+# metadata written onto the bundle there would break its signature.
+MOUNT="$(mktemp -d)"
+hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" >/dev/null
+codesign --verify --strict --deep "$MOUNT/Install Obadh.app" \
+  || { hdiutil detach "$MOUNT" -quiet; fail "the app inside the disk image fails signature verification"; }
+hdiutil detach "$MOUNT" -quiet
 
 if [ "$LOCAL" -eq 0 ]; then
   echo "==> signing, notarizing and stapling the disk image…"

@@ -1,53 +1,46 @@
 #!/usr/bin/env bash
-# Build + install to /Library/Input Methods + HOT-RELOAD — no sudo, no logout.
+# Build and install the input method to /Library/Input Methods for development,
+# then reload it. No logout.
 #
-# ONE-TIME setup (makes the system Input Methods dir writable so dev iteration
-# never needs sudo again):
-#     sudo chmod -R 777 "/Library/Input Methods"
-#
-# The FIRST time an input method is installed it registers on the next login scan
-# (one logout). After that — every code / name / icon change — macOS reloads it
-# when its process is killed, so this script just reinstalls and kills it. No
-# logout per iteration.
+# Asks for your password through sudo: /Library/Input Methods holds code that sees
+# everything anyone types, so it stays root's. The installer app does the same
+# thing behind the standard admin prompt; this is the quicker loop for development.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
+BUILT="build/dd/Build/Products/Release/Obadh.app"
 DEST="/Library/Input Methods/Obadh.app"
-
-if [ ! -w "/Library/Input Methods" ]; then
-  echo "One-time setup needed so this can run without sudo:" >&2
-  echo '  sudo chmod -R 777 "/Library/Input Methods"' >&2
-  exit 1
-fi
 
 echo "==> building…"
 xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
-  -derivedDataPath build/dd build | tail -1
+  -destination "generic/platform=macOS" -derivedDataPath build/dd build | tail -1
 
-echo "==> installing (no sudo — dir is writable)…"
+echo "==> installing…"
 # Update the bundle IN PLACE. Deleting it first (rm -rf, then cp -R) eventually
 # makes Text Input Services drop the input source: it disappears from
 # AppleEnabledInputSources while still sitting in AppleSelectedInputSources, and
 # from then on every key is swallowed. TISEnableInputSource does not bring it back
 # (it reports the source as already enabled), and neither does lsregister; the
-# source has to be re-added by hand in Keyboard settings.
-#
-# ditto over the existing bundle keeps the bundle directory, and its registration,
-# in place. --delete removes files the new build no longer ships.
-if [ -d "$DEST" ]; then
-  rsync -a --delete "build/dd/Build/Products/Release/Obadh.app/" "$DEST/"
-else
-  ditto "build/dd/Build/Products/Release/Obadh.app" "$DEST"
-fi
-xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+# source has to be re-added by hand in Keyboard settings. Syncing the files into
+# the existing bundle directory keeps it registered.
+sudo /bin/sh -c '
+  set -e
+  mkdir -p "/Library/Input Methods"
+  chown root:wheel "/Library/Input Methods"
+  chmod 755 "/Library/Input Methods"
+  pkill -x Obadh || true
+  if [ -d "$2" ]; then rsync -a --delete "$1/" "$2/"; else ditto "$1" "$2"; fi
+  chown -R root:wheel "$2"
+  chmod -R go-w "$2"
+  pkill -x Obadh || true
+' sh "$BUILT" "$DEST"
 
-echo "==> hot-reloading (no logout)…"
-# Kill the input method → macOS relaunches the new bundle when next used.
-killall Obadh 2>/dev/null || true
-# Re-register the bundle. This is what keeps a dev install from drifting into the
-# state where the source is selected but not enabled and every key is swallowed.
+echo "==> reloading…"
+# Re-register the bundle. Text Input Services relaunches the input method from the
+# new files on the next keystroke.
+# As root too: System Settings reads the system-wide input source cache, which only
+# a root registration updates. See SystemInstall.install().
 "$DEST/Contents/MacOS/Obadh" --register || true
-# Refresh the menu-bar / switcher agents so an updated NAME or ICON shows.
-killall TextInputMenuAgent TextInputSwitcher 2>/dev/null || true
+sudo launchctl asuser "$(id -u)" "$DEST/Contents/MacOS/Obadh" --register || true
 
-echo "Done. If the menu-bar name/icon doesn't refresh, toggle away and back with"
-echo "the Globe key (or ⌃Space) once — no logout needed."
+echo "Done. Switch away and back with the Globe key (or Control-Space) if the"
+echo "menu-bar name or icon has not refreshed."

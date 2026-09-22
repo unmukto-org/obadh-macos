@@ -3,17 +3,16 @@ import SwiftUI
 
 /// Hosts the first-run window.
 ///
-/// This runs in a process launched by the installer, NOT by Text Input Services,
-/// and it deliberately never creates an `IMKServer`. Two processes holding the same
-/// input method connection name leaves the one the system owns unable to bind, and
-/// input stops working entirely. See `main.swift`.
+/// The installer is an ordinary app, with a Dock icon and a menu bar, so it quits
+/// and closes the way any other app does.
 final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
     func show() {
-        // .accessory rather than .prohibited: this window needs to be activated and
-        // to take keystrokes, which a prohibited process can never do.
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
+        // Built in code because there is no storyboard. Without it Command-Q and
+        // Command-W do nothing.
+        NSApp.mainMenu = Self.makeMainMenu()
 
         let hosting = NSHostingController(rootView: OnboardingView(onFinish: { NSApp.terminate(nil) }))
         let window = NSWindow(contentViewController: hosting)
@@ -38,6 +37,24 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
+    }
+
+    private static func makeMainMenu() -> NSMenu {
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Hide Obadh", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Obadh", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        let menu = NSMenu()
+        for submenu in [appMenu, fileMenu] {
+            let item = NSMenuItem()
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        return menu
     }
 
     func windowWillClose(_ notification: Notification) {

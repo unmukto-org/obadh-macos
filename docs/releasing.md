@@ -1,22 +1,22 @@
 # Releasing
 
 A release is one file, `Obadh.dmg`, attached to a GitHub Release on
-unmukto-org/obadh-macos. The disk image holds `Obadh.app`, which installs itself
-when opened. Both the app and the disk image are signed with a Developer ID
-Application certificate, notarized by Apple, and stapled, so they open on any Mac
-without a Gatekeeper warning, online or not.
+unmukto-org/obadh-macos. The disk image holds the installer, Install Obadh, which
+carries the input method and installs it when opened. The input method, the
+installer and the disk image are each signed with a Developer ID Application
+certificate, notarized by Apple, and stapled, so Gatekeeper accepts them on any
+Mac, online or not. macOS still asks once whether to open an app downloaded from
+the internet; that is its normal confirmation, not a warning.
 
 The file name never changes, so this link always serves the newest release and is
 the one the website uses:
 
     https://github.com/unmukto-org/obadh-macos/releases/latest/download/Obadh.dmg
 
-The same file is also installable with Homebrew, from the cask in
-unmukto-org/homebrew-tap:
+Packaging also needs `python3`, for dmgbuild, which `package.sh` installs into
+`build/` on first use.
 
-    brew install --cask unmukto-org/tap/obadh
-
-Steps 1 to 3 are done once. Step 4 is every release.
+Steps 1 and 2 are done once. Step 3 is every release.
 
 ## 1. The Developer ID Application certificate
 
@@ -65,18 +65,7 @@ Check it:
 
 An empty history with no error means it works.
 
-## 3. The Homebrew tap
-
-Homebrew finds `unmukto-org/tap` in a public repository named `homebrew-tap`.
-
-1. Go to https://github.com/organizations/unmukto-org/repositories/new.
-2. Repository name: `homebrew-tap`. Visibility: Public.
-3. Leave every "Initialize this repository" option off, and click Create
-   repository.
-
-`scripts/publish.sh` adds `Casks/obadh.rb` to it on the first release.
-
-## 4. Each release
+## 3. Each release
 
 1. Set `MARKETING_VERSION` in `project.yml` to the new version, and raise
    `CURRENT_PROJECT_VERSION` in `Config/Signing.xcconfig` by one.
@@ -85,18 +74,17 @@ Homebrew finds `unmukto-org/tap` in a public repository named `homebrew-tap`.
 
        ./scripts/package.sh
 
-   This builds, signs, notarizes and staples the app, then the disk image, and
-   stops with Apple's log if either is rejected. Notarization usually takes one to
-   five minutes per file. The result is `dist/Obadh.dmg`.
-4. Try it on this Mac: open `dist/Obadh.dmg`, open Obadh, go through setup, and
-   type something.
+   This builds, signs, notarizes and staples the input method, then the installer
+   around it, then the disk image, and stops with Apple's log if any is rejected.
+   Notarization usually takes one to five minutes per file, three files in all. The result is `dist/Obadh.dmg`.
+4. Try it on this Mac: open `dist/Obadh.dmg`, double-click Install Obadh, go
+   through setup, and type something.
 5. Publish:
 
        ./scripts/publish.sh
 
    It checks the disk image is notarized and built from the pushed `main`, then
-   asks before each public step: the tag and GitHub Release, then the cask. Pass a
-   Markdown file as its argument to use it as the release notes.
+   asks before publishing the tag and GitHub Release. Pass a Markdown file as its argument to use it as the release notes.
 
 ## Testing without notarizing
 
