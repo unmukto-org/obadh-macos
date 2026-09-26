@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<!-- Never relocated. Left to itself, the installer looks for an existing copy
+		     of this bundle ID anywhere on the disk and installs over THAT instead:
+		     measured in August, when it redirected the payload into a build folder.
+		     The input method has exactly one valid home. -->
+		<key>BundleIsRelocatable</key>
+		<false/>
+		<key>BundleHasStrictIdentifier</key>
+		<true/>
+		<!-- Not version checked, so reinstalling the same version and going back to
+		     an older one both install rather than silently doing nothing. -->
+		<key>BundleIsVersionChecked</key>
+		<false/>
+		<key>BundleOverwriteAction</key>
+		<string>upgrade</string>
+		<key>RootRelativeBundlePath</key>
+		<string>Obadh.app</string>
+	</dict>
+</array>
+</plist>

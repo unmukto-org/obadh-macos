@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stop the running input method before its files are replaced, so it cannot go on
+# serving from a half-replaced bundle. Text Input Services relaunches it from the
+# new files on the next keystroke.
+/usr/bin/pkill -x Obadh 2>/dev/null
+exit 0

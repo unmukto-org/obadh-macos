@@ -17,22 +17,6 @@ enum SystemInstall {
     static let directoryPath = "/Library/Input Methods"
     static let destinationPath = directoryPath + "/Obadh.app"
 
-    /// The input method, carried inside this app.
-    ///
-    /// It is a separate bundle so that macOS names the two differently. The Allow
-    /// prompt reads "Allow <requesting app> to enable <input source>", and both names
-    /// come from `CFBundleName`, so while one bundle did both jobs the prompt said
-    /// বাংলা (অবাধ) twice. The installer is named Obadh; the input method keeps its
-    /// Bangla name, which is also what the input menu shows.
-    static var bundledInputMethodURL: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Obadh.app")
-    }
-
-    /// What a signature has to satisfy before it is installed: Apple-issued, ours,
-    /// and the input method rather than any other bundle.
-    private static let requirement =
-        #"anchor apple generic and identifier "org.unmukto.inputmethod.obadh" and certificate leaf[subject.OU] = "YRBZTPZS42""#
-
     enum Failure: Error {
         /// The admin prompt was dismissed. Not an error worth shouting about.
         case cancelled
@@ -72,64 +56,32 @@ enum SystemInstall {
         Version(bundleAt: URL(fileURLWithPath: destinationPath))
     }
 
+    /// What this installer would install. The input method is inside the package, so
+    /// its version is read from this app instead: both are built together, from one
+    /// version number.
     static var bundledVersion: Version? {
-        Version(bundleAt: bundledInputMethodURL)
+        Version(bundleAt: Bundle.main.bundleURL)
     }
 
     // MARK: - Install and uninstall
 
     /// Install, update, reinstall or downgrade: whatever is there is replaced by the
-    /// input method this app carries.
+    /// version this app carries.
     ///
-    /// An existing install is updated IN PLACE, keeping the bundle's directory and
-    /// syncing the files inside it, never deleted and copied fresh. Deleting the
-    /// registered bundle and recreating it made Text Input Services drop the input
-    /// source (gone from the enabled list while still listed as selected, every key
-    /// swallowed) until it was added again by hand. Measured in development; syncing
-    /// in place kept it working.
+    /// The work is done by an installer package and `/usr/sbin/installer`, which is
+    /// how macOS expects software to reach a protected location. Writing into the
+    /// installed bundle instead does not work: modifying an installed app bundle is
+    /// refused even for root ("mkstempat: Operation not permitted", measured on
+    /// macOS 26.3.1), which is why the earlier in-place update failed. The package
+    /// replaces the bundle as a whole and its postinstall script registers the input
+    /// method as root, the step System Settings depends on.
     static func install() throws {
-        let source = bundledInputMethodURL.path
+        let package = try packageToInstall()
         let script = [
             "set -e",
-            "umask 022",
-            "DIR=\(quoted(directoryPath))",
-            "DEST=\(quoted(destinationPath))",
-            "SRC=\(quoted(source))",
-            // The directory holds code that sees everything anyone types, so it is
-            // root's and nobody else's, whatever state it was left in.
-            #"/bin/mkdir -p "$DIR""#,
-            #"/usr/sbin/chown root:wheel "$DIR""#,
-            #"/bin/chmod 755 "$DIR""#,
-            #"if [ -L "$DEST" ]; then echo "$DEST is a symbolic link." >&2; exit 64; fi"#,
-            // Nothing is touched unless what is about to be installed is ours.
-            #"/usr/bin/codesign --verify --strict -R=\#(quoted(requirement)) "$SRC""#,
-            // Stopped before the files change, so it does not go on serving from a
-            // half-replaced bundle, and again after, since Text Input Services
-            // relaunches it on the next keystroke. It relaunches from the new files.
-            "/usr/bin/pkill -x Obadh || true",
-            #"if [ -d "$DEST" ]; then /usr/bin/rsync -a --delete "$SRC/" "$DEST/"; else /usr/bin/ditto "$SRC" "$DEST"; fi"#,
-            // ditto and rsync keep the owner of the source, which on a disk image
-            // is the user who mounted it.
-            #"/usr/sbin/chown -R root:wheel "$DEST""#,
-            #"/bin/chmod -R go-w "$DEST""#,
-            // A downloaded disk image marks everything on it as quarantined, and
-            // the copy carries the mark over. The signature was checked above and
-            // the input method carries its own notarization ticket; Installer.app
-            // does not quarantine what a package installs either.
-            #"/usr/bin/xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true"#,
-            #"/usr/bin/codesign --verify --strict --deep "$DEST""#,
-            "/usr/bin/pkill -x Obadh || true",
-            // Register AS ROOT, in the logged-in user's session. The Allow prompt is
-            // drawn by the Keyboard pane of System Settings, which looks the source
-            // up in the system-wide cache, /System/Library/Caches/
-            // com.apple.IntlDataCache.le.kbdx, and only a registration made as root
-            // updates that. Registered only as the user, the pane cannot find the
-            // source, logs "Invalid value on inputSourceToBeEnabled", and the prompt
-            // never appears. Measured on a clean macOS 26.6 VM: user registration,
-            // no prompt, every time; root registration, then the same user request,
-            // prompt at once. The enable request itself stays with the user.
-            #"CONSOLE_UID=$(/usr/bin/stat -f %u /dev/console)"#,
-            #"/bin/launchctl asuser "$CONSOLE_UID" "$DEST/Contents/MacOS/Obadh" --register || echo "system registration failed" >&2"#,
+            "PKG=\(quoted(package.path))",
+            // -target / because the package carries its own install location.
+            #"/usr/sbin/installer -pkg "$PKG" -target /"#,
         ].joined(separator: "\n")
         try runPrivileged(script)
     }
@@ -143,8 +95,72 @@ enum SystemInstall {
             #"if [ -L "$DEST" ]; then echo "$DEST is a symbolic link." >&2; exit 64; fi"#,
             "/usr/bin/pkill -x Obadh || true",
             #"/bin/rm -rf "$DEST""#,
+            // So a later install is a fresh install rather than an upgrade of a
+            // receipt for files that are gone.
+            "/usr/sbin/pkgutil --forget \(quoted(packageIdentifier)) >/dev/null 2>&1 || true",
         ].joined(separator: "\n")
         try runPrivileged(script)
+    }
+
+    // MARK: - The package
+
+    static let packageIdentifier = "org.unmukto.inputmethod.obadh"
+
+    /// The installer package this app carries.
+    static var bundledPackageURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Obadh.pkg")
+    }
+
+    /// The package, once it is known to be ours. Checked BEFORE the password prompt,
+    /// so nothing unsigned or from anyone else is ever handed to `installer` with
+    /// administrator rights.
+    ///
+    /// A development build carries an unsigned package, and is allowed to install it
+    /// only because it is itself not a released build: a released installer is signed
+    /// with the Developer ID certificate, and requires a package signed with it too.
+    private static func packageToInstall() throws -> URL {
+        let package = bundledPackageURL
+        guard FileManager.default.fileExists(atPath: package.path) else {
+            throw Failure.failed("The installer package is missing from this copy of the app.")
+        }
+        if packageIsSignedByUs(package) { return package }
+        guard !isReleaseBuild else {
+            throw Failure.failed("The installer package is not signed by \(teamIdentifier).")
+        }
+        InputSourceInstaller.log.notice("install: unsigned package in a development build")
+        return package
+    }
+
+    private static func packageIsSignedByUs(_ package: URL) -> Bool {
+        let output = run("/usr/sbin/pkgutil", ["--check-signature", package.path])
+        return output.contains("Developer ID Installer: ") && output.contains("(\(teamIdentifier))")
+    }
+
+    /// Whether this installer is the released build, which is the one signed with the
+    /// Developer ID Application certificate.
+    private static var isReleaseBuild: Bool {
+        run("/usr/bin/codesign", ["-dvv", Bundle.main.bundleURL.path])
+            .contains("Authority=Developer ID Application: ")
+    }
+
+    private static let teamIdentifier = "YRBZTPZS42"
+
+    /// Runs a tool and returns everything it printed, on both streams.
+    private static func run(_ tool: String, _ arguments: [String]) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+        } catch {
+            return ""
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func runPrivileged(_ script: String) throws {

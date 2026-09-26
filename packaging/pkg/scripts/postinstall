@@ -1,0 +1,25 @@
+#!/bin/sh
+# Register the input method with Text Input Services, AS ROOT, in the logged-in
+# user's session.
+#
+# This is the step that makes setup work. The Allow prompt is drawn by the Keyboard
+# pane of System Settings, which looks the source up in the system-wide cache,
+# /System/Library/Caches/com.apple.IntlDataCache.le.kbdx, and only a registration
+# made as root updates that. Registered only as the user, the pane cannot find the
+# source, logs "Invalid value on inputSourceToBeEnabled", and no prompt ever appears
+# even though enabling reports success. Measured on a clean macOS 26.6 VM.
+#
+# `launchctl asuser` adopts the user's session without dropping privileges: this
+# script runs as root, and so does what it starts.
+set -e
+
+DEST="/Library/Input Methods/Obadh.app"
+CONSOLE_UID=$(/usr/bin/stat -f %u /dev/console)
+
+# No console user (installed over SSH, or at the login window): the input source is
+# picked up at the next login scan instead. Not a failure.
+if [ -z "$CONSOLE_UID" ] || [ "$CONSOLE_UID" = "0" ]; then
+    exit 0
+fi
+
+/bin/launchctl asuser "$CONSOLE_UID" "$DEST/Contents/MacOS/Obadh" --register

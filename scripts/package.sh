@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Build dist/Obadh.dmg: the installer, Install Obadh.app, inside a disk image.
-# The installer carries the input method, Obadh.app, in Contents/Helpers. The input
-# method, the installer and the disk image are each Developer ID signed, notarized
-# and stapled.
+#
+# The installer carries dist/Obadh.pkg, an installer package holding the input
+# method, which /usr/sbin/installer puts in /Library/Input Methods and whose
+# postinstall script registers it. The same package is what an update installs.
+#
+# Four things are signed and notarized, inside out: the input method, the package
+# around it, the installer around that, and the disk image.
 #
 #   ./scripts/package.sh           the release build (needs the one-time setup in
 #                                  docs/releasing.md: a Developer ID Application
@@ -24,10 +28,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 
 TEAM_ID="YRBZTPZS42"
+PKG_IDENTIFIER="org.unmukto.inputmethod.obadh"
+INSTALL_PATH="/Library/Input Methods/Obadh.app"
 PROFILE="${OBADH_NOTARY_PROFILE:-obadh-notary}"
 DIST="$ROOT/dist"
 APP="$DIST/Install Obadh.app"
-INPUT_METHOD="$APP/Contents/Helpers/Obadh.app"
+INPUT_METHOD="$DIST/Obadh.app"
+PKG="$DIST/Obadh.pkg"
 DMG="$DIST/Obadh.dmg"
 ENTITLEMENTS="$ROOT/Config/Obadh.entitlements"
 LOCAL=0
@@ -54,15 +61,56 @@ notarize() {
 
 rm -rf "$DIST"; mkdir -p "$DIST"
 
+# Wraps the input method in the installer package, which is what actually installs
+# it. `installer` refuses to relocate it (packaging/pkg/component.plist), so it can
+# only ever land in /Library/Input Methods.
+build_package() {
+  local signing=("$@")
+  local stage="$DIST/pkgroot"
+  rm -rf "$stage"; mkdir -p "$stage"
+  cp -R "$INPUT_METHOD" "$stage/Obadh.app"
+  pkgbuild --root "$stage" \
+    --install-location "$(dirname "${INSTALL_PATH}")" \
+    --component-plist packaging/pkg/component.plist \
+    --scripts packaging/pkg/scripts \
+    --identifier "$PKG_IDENTIFIER" \
+    --version "$VERSION" \
+    --ownership recommended \
+    ${signing[@]+"${signing[@]}"} "$PKG" >/dev/null
+  rm -rf "$stage"
+}
+
 if [ "$LOCAL" -eq 1 ]; then
-  echo "==> LOCAL build: development signature, not notarized, this Mac only"
+  echo "==> LOCAL build: development signature, unsigned package, not notarized"
   xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
     -destination "generic/platform=macOS" -derivedDataPath build/dd build | tail -1
   cp -R "build/dd/Build/Products/Release/Install Obadh.app" "$APP"
+  cp -R "build/dd/Build/Products/Release/Obadh.app" "$INPUT_METHOD"
+  # An earlier build embedded the input method here; Xcode leaves what it no longer
+  # copies behind, and it would be signed into the installer as a second payload.
+  rm -rf "$APP/Contents/Helpers"
+  VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INPUT_METHOD/Contents/Info.plist")"
+
+  echo "==> building the installer package…"
+  build_package
+
+  # Putting the package inside breaks the seal Xcode just made, so it is signed
+  # again, with the same certificate Xcode used.
+  cp "$PKG" "$APP/Contents/Resources/Obadh.pkg"
+  # By fingerprint, not name: a keychain often holds several certificates with the
+  # same name, and codesign refuses an ambiguous one.
+  DEV_IDENTITY="$(security find-identity -v -p codesigning \
+    | awk '/Apple Development/ {print $2; exit}')"
+  [ -n "$DEV_IDENTITY" ] || fail "no 'Apple Development' certificate to sign the local build with"
+  codesign --force --options runtime --timestamp=none \
+    --entitlements "$ENTITLEMENTS" --sign "$DEV_IDENTITY" "$APP"
 else
   IDENTITY="$(security find-identity -v -p codesigning \
     | awk -F'"' -v team="($TEAM_ID)" '/Developer ID Application/ && index($2, team) {print $2; exit}')"
   [ -n "$IDENTITY" ] || fail "no 'Developer ID Application' certificate for team $TEAM_ID. See docs/releasing.md, step 1."
+  PKG_IDENTITY="$(security find-identity -v \
+    | awk -F'"' -v team="($TEAM_ID)" '/Developer ID Installer/ && index($2, team) {print $2; exit}')"
+  [ -n "$PKG_IDENTITY" ] || fail "no 'Developer ID Installer' certificate for team $TEAM_ID. See docs/releasing.md, step 1."
   xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1 \
     || fail "no notarytool credential named '$PROFILE'. See docs/releasing.md, step 2."
   [ -z "$(git status --porcelain)" ] || fail "the working tree has uncommitted changes; a release is built from a commit"
@@ -72,11 +120,13 @@ else
   xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
     -destination "generic/platform=macOS" -derivedDataPath build/dd build CODE_SIGNING_ALLOWED=NO | tail -1
   cp -R "build/dd/Build/Products/Release/Install Obadh.app" "$APP"
+  cp -R "build/dd/Build/Products/Release/Obadh.app" "$INPUT_METHOD"
+  rm -rf "$APP/Contents/Helpers"
+  VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INPUT_METHOD/Contents/Info.plist")"
 
-  # Inside out: the input method first, since signing the installer seals what is
-  # inside it. The input method is notarized and stapled on its own, before it is
-  # sealed in, because the installer copies it out to /Library/Input Methods and it
-  # runs from there alone, so it has to carry its own ticket.
+  # Inside out: the input method first, since each layer seals what is inside it.
+  # It is notarized and stapled on its own, before the package wraps it, because it
+  # ends up installed on its own and has to carry its own ticket.
   echo "==> signing the input method (hardened runtime, secure timestamp)…"
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$INPUT_METHOD"
@@ -86,6 +136,14 @@ else
   xcrun stapler staple "$INPUT_METHOD"
   xcrun stapler validate "$INPUT_METHOD"
 
+  echo "==> building and signing the installer package…"
+  build_package --sign "$PKG_IDENTITY"
+  notarize "$PKG"
+  xcrun stapler staple "$PKG"
+  xcrun stapler validate "$PKG"
+  spctl --assess --type install --verbose=2 "$PKG"
+
+  cp "$PKG" "$APP/Contents/Resources/Obadh.pkg"
   echo "==> signing the installer…"
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
@@ -93,6 +151,7 @@ fi
 
 echo "==> verifying signatures…"
 codesign --verify --strict --deep --verbose=1 "$APP"
+codesign --verify --strict --deep --verbose=1 "$INPUT_METHOD"
 for bundle in "$APP" "$INPUT_METHOD"; do
   [[ "$(codesign -dv "$bundle" 2>&1)" == *"(runtime)"* ]] \
     || fail "$(basename "$bundle") is not signed with the hardened runtime"
@@ -106,8 +165,6 @@ if [ "$LOCAL" -eq 0 ]; then
   xcrun stapler validate "$APP"
   spctl --assess --type execute --verbose=2 "$APP"
 fi
-
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 
 echo "==> building the disk image…"
 # dmgbuild writes the window layout directly, rather than scripting Finder, so the
