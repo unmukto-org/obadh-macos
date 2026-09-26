@@ -22,7 +22,12 @@ final class CompositionSession {
     private let candidateLimit: () -> Int
 
     private(set) var roman = ""
-    /// Deterministic baseline first, then corrections. Empty when nothing is composed.
+    /// What the engine makes of the buffer, kept apart from the bar's order: the
+    /// marked text and everything that asks "what did they type" read this, so
+    /// promoting a loanword to the front of the bar cannot change either.
+    private(set) var deterministic = ""
+    /// What the bar shows. The deterministic transliteration first, then corrections,
+    /// except when a loanword is promoted. Empty when nothing is composed.
     private(set) var candidates: [String] = []
     private(set) var selectedIndex = 0
     private(set) var generation = 0
@@ -64,7 +69,7 @@ final class CompositionSession {
     /// What the marked text shows: always the deterministic transliteration, never
     /// the selected candidate, so the inline preview matches the engine and the bar
     /// is where alternatives live.
-    var baseline: String { candidates.first ?? "" }
+    var baseline: String { deterministic }
 
     /// The Roman the user typed, offered as a candidate when the engine turned it
     /// into something else and it is not a word.
@@ -119,6 +124,7 @@ final class CompositionSession {
 
     func clear() {
         roman.removeAll(keepingCapacity: true)
+        deterministic.removeAll(keepingCapacity: true)
         candidates.removeAll(keepingCapacity: true)
         selectedIndex = 0
         armedCorrection = nil
@@ -135,7 +141,7 @@ final class CompositionSession {
             candidates.removeAll(keepingCapacity: true)
             return
         }
-        let deterministic = engine.transliterate(roman)
+        deterministic = engine.transliterate(roman)
         candidates = deterministic.isEmpty ? [] : [deterministic]
         if let literal = romanAlternative {
             candidates.append(literal)
@@ -147,7 +153,7 @@ final class CompositionSession {
     /// Merges an autocorrect fetch behind the deterministic baseline. Dropped if the
     /// buffer moved on since the fetch was issued.
     func mergeCandidates(_ fetched: [String], generation: Int) {
-        guard generation == self.generation, isActive, let deterministic = candidates.first else { return }
+        guard generation == self.generation, isActive, !deterministic.isEmpty else { return }
 
         var merged: [String] = [deterministic]
         var seen: Set<String> = [deterministic]
@@ -167,8 +173,13 @@ final class CompositionSession {
 
     // MARK: Auto-insert
 
-    /// Move the highlight onto a correction the gate trusts, so the bar shows what
-    /// space is about to insert.
+    /// Take the fetch's corrections into account: promote an English word to the
+    /// front of the bar, or move the highlight onto a correction the gate trusts,
+    /// so the bar shows what space is about to insert.
+    ///
+    /// `allowsTypoCorrection` is the Settings toggle. It gates the typo gate only:
+    /// an English word spelled in Bangla is not a correction of a mistake, so it is
+    /// offered whenever the bar is on.
     ///
     /// The highlight is the whole mechanism: it already means "this is what commits",
     /// so arming a correction is nothing more than pointing it somewhere else, and
@@ -178,14 +189,32 @@ final class CompositionSession {
     /// moved, so a fetch landing late cannot pull the choice out from under them.
     /// And it only ever arms a word the bar is actually showing, so the highlight
     /// can never point at something invisible.
-    func armAutoInsert(
+    func applyCorrections(
         baselineFrequency: UInt64,
         corrections: [DetailedCorrection],
+        allowsTypoCorrection: Bool,
         isProtected: (String) -> Bool
     ) {
         armedCorrection = nil
-        guard selectedIndex == 0, let baseline = candidates.first, !baseline.isEmpty else { return }
+        guard selectedIndex == 0, !deterministic.isEmpty else { return }
+        let baseline = deterministic
         guard !isProtected(baseline) else { return }
+
+        // An English word typed in Roman goes to the front of the bar, with the
+        // English itself right behind it, because that is the pair the user is
+        // choosing between: `school` means স্কুল or the word school, and never
+        // সছঅল, which is what transliterating it letter by letter produces.
+        if let loanword = corrections.first,
+           AutoInsertGate.isTrustedLoanword(
+               loanword,
+               baselineFrequency: baselineFrequency,
+               isProtected: isProtected(loanword.text)
+           ) {
+            promote(loanword.text)
+            return
+        }
+
+        guard allowsTypoCorrection else { return }
         guard let top = corrections.first(where: { $0.text != baseline }) else { return }
         guard AutoInsertGate.shouldAutoInsert(
             baselineFrequency: baselineFrequency,
@@ -196,6 +225,20 @@ final class CompositionSession {
 
         selectedIndex = index
         armedCorrection = top.text
+    }
+
+    /// Puts `text` first, the Roman the user typed second, and everything the bar
+    /// already had after them, the deterministic transliteration included: nothing
+    /// is taken away, it is the order that changes.
+    private func promote(_ text: String) {
+        var promoted = [text, roman]
+        var seen = Set(promoted)
+        for candidate in candidates where seen.insert(candidate).inserted {
+            promoted.append(candidate)
+        }
+        candidates = Array(promoted.prefix(max(candidateLimit(), 2)))
+        selectedIndex = 0
+        armedCorrection = text
     }
 
     // MARK: Selection

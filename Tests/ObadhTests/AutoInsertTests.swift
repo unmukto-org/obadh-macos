@@ -24,7 +24,7 @@ struct AutoInsertArmingTests {
 
     private func armedSession(
         candidates: [String] = ["মানুস", "মানুষ", "মানুশ"],
-        corrections: [DetailedCorrection] = [manush],
+        corrections: [DetailedCorrection] = [Self.manush],
         baselineFrequency: UInt64 = 49,
         isProtected: @escaping (String) -> Bool = { _ in false },
         moveSelectionBy: Int = 0
@@ -35,9 +35,10 @@ struct AutoInsertArmingTests {
         for character in "manus" { session.append(character) }
         session.mergeCandidates(candidates, generation: session.generation)
         if moveSelectionBy != 0 { session.moveSelection(by: moveSelectionBy) }
-        session.armAutoInsert(
+        session.applyCorrections(
             baselineFrequency: baselineFrequency,
             corrections: corrections,
+            allowsTypoCorrection: true,
             isProtected: isProtected
         )
         return session
@@ -62,6 +63,24 @@ struct AutoInsertArmingTests {
         session.moveSelection(by: -1)
         #expect(session.selected == "মানুস")
         #expect(session.takeCommit() == "মানুস")
+    }
+
+    /// The Settings toggle. Typo correction waits on it; loanword promotion does
+    /// not, which is what `LoanwordPromotionTests` covers.
+    @Test func armsNothingWhenAutocorrectIsOff() {
+        let engine = FakeEngine()
+        engine.transliterations = ["manus": "মানুস"]
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in "manus" { session.append(character) }
+        session.mergeCandidates(["মানুস", "মানুষ"], generation: session.generation)
+        session.applyCorrections(
+            baselineFrequency: 49,
+            corrections: [Self.manush],
+            allowsTypoCorrection: false,
+            isProtected: { _ in false }
+        )
+        #expect(session.armedCorrection == nil)
+        #expect(session.selected == "মানুস")
     }
 
     @Test func leavesAWordTheUserHasProtectedAlone() {
@@ -183,5 +202,99 @@ struct LearnedWordStoreTests {
         store.clear()
         #expect(!store.isProtected("শব্দ"))
         #expect(store.protectedWords().isEmpty)
+    }
+}
+
+/// An English word typed in Roman is not a typo to be corrected: it is a word with
+/// a Bangla spelling, and the pair the user chooses between is that spelling and
+/// the English itself. Transliterating it letter by letter (`school` to সছঅল) is
+/// the one thing they never mean, so it goes behind both.
+struct LoanwordPromotionTests {
+    /// The real `school` case, as the engine reports it: matched exactly on the
+    /// Roman side (repair cost 0), a common word, against a baseline that is not a
+    /// word at all. Its Bangla-side edit cost of 6 is why the typo gate never fired.
+    private static let school = DetailedCorrection(
+        text: "স্কুল",
+        source: DetailedCorrection.Source.englishLoanwordExact,
+        editCost: 6,
+        romanRepairCost: 0,
+        frequency: 48_129
+    )
+
+    private func session(
+        corrections: [DetailedCorrection] = [school],
+        baselineFrequency: UInt64 = 0,
+        isProtected: @escaping (String) -> Bool = { _ in false }
+    ) -> CompositionSession {
+        let engine = FakeEngine()
+        engine.transliterations = ["school": "সছঅল"]
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in "school" { session.append(character) }
+        session.mergeCandidates(["সছঅল", "স্কুল", "এসেছিল"], generation: session.generation)
+        session.applyCorrections(
+            baselineFrequency: baselineFrequency,
+            corrections: corrections,
+            allowsTypoCorrection: true,
+            isProtected: isProtected
+        )
+        return session
+    }
+
+    @Test func putsTheBanglaFirstAndTheEnglishSecond() {
+        let bar = session().candidates
+        #expect(bar.first == "স্কুল")
+        #expect(bar.dropFirst().first == "school")
+    }
+
+    @Test func spaceInsertsTheBangla() {
+        let composed = session()
+        #expect(composed.selected == "স্কুল")
+        #expect(composed.takeCommit() == "স্কুল")
+    }
+
+    /// One press of the right arrow is how the English itself is typed, with no
+    /// switch of input source.
+    @Test func theArrowKeysReachTheEnglish() {
+        let composed = session()
+        composed.moveSelection(by: 1)
+        #expect(composed.takeCommit() == "school")
+    }
+
+    /// Nothing is taken away: the engine's own output is still there to choose.
+    @Test func keepsTheDeterministicTransliteration() {
+        let composed = session()
+        #expect(composed.candidates.contains("সছঅল"))
+        // And it stays the underlined preview, so the inline text still matches the
+        // engine while the bar offers the word.
+        #expect(composed.baseline == "সছঅল")
+    }
+
+    @Test func leavesAWordTheUserHasProtectedAlone() {
+        let composed = session(isProtected: { $0 == "স্কুল" })
+        #expect(composed.candidates.first == "সছঅল")
+        #expect(composed.armedCorrection == nil)
+    }
+
+    /// A Roman spelling that is itself a common Bangla word is not overridden: the
+    /// same frequency-ratio rule the typo gate uses.
+    @Test func leavesACommonBaselineAlone() {
+        let composed = session(baselineFrequency: 40_000)
+        #expect(composed.candidates.first == "সছঅল")
+        #expect(composed.armedCorrection == nil)
+    }
+
+    /// Fuzzy loanword matches are guesses, not the word typed, so they stay where
+    /// the engine ranked them.
+    @Test func promotesOnlyExactMatches() {
+        let fuzzy = DetailedCorrection(
+            text: "স্কুল",
+            source: DetailedCorrection.Source.englishLoanwordFuzzy,
+            editCost: 6,
+            romanRepairCost: 1,
+            frequency: 48_129
+        )
+        let composed = session(corrections: [fuzzy])
+        #expect(composed.candidates.first == "সছঅল")
+        #expect(composed.armedCorrection == nil)
     }
 }

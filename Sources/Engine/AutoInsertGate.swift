@@ -78,6 +78,33 @@ enum AutoInsertGate {
         }
     }
 
+    /// Whether a correction is the English word the user typed, spelled in Bangla:
+    /// `school` to স্কুল, `office` to অফিস.
+    ///
+    /// Judged differently from a typo. The loanword channel matches the ROMAN word
+    /// exactly (roman repair cost 0), and that exactness is the confidence; the
+    /// Bangla-side edit cost is meaningless here, because it is measured against a
+    /// transliteration that is not a word at all (`school` transliterates to সছঅল,
+    /// and the engine reports edit cost 6). Costs like that are why these never
+    /// passed `shouldAutoInsert`.
+    ///
+    /// The rest of the hurdles stand: a real, common-enough word, and a baseline
+    /// that is either not a lexicon word or far rarer than the loanword.
+    static func isTrustedLoanword(
+        _ correction: DetailedCorrection,
+        baselineFrequency: UInt64,
+        isProtected: Bool
+    ) -> Bool {
+        guard !isProtected else { return false }
+        guard correction.source == DetailedCorrection.Source.englishLoanwordExact else { return false }
+        guard (correction.romanRepairCost ?? 0) == 0 else { return false }
+        guard correction.frequency >= correctionFrequencyFloor else { return false }
+        if baselineFrequency == 0 {
+            return true
+        }
+        return Double(correction.frequency) >= rareBaselineRatio * Double(baselineFrequency)
+    }
+
     static func shouldAutoInsert(
         baselineFrequency: UInt64,
         correction: DetailedCorrection,

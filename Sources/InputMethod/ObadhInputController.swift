@@ -235,6 +235,10 @@ final class ObadhInputController: IMKInputController {
     private func commit(into client: IMKTextInput, trailing: String = "") {
         let typed = session.baseline
         let wasArmed = session.armedCorrection != nil
+        // What they typed in Roman, so committing it as itself (the English behind a
+        // promoted loanword, or a literal like 2011) is not mistaken for a Bangla
+        // word worth learning.
+        let typedRoman = session.roman
         // Captured before the commit clears it. Punctuation and bare digits are not
         // words and must not enter the learned store: measured, committing a comma
         // three times put "," in it and pushed it over the protection threshold,
@@ -251,7 +255,7 @@ final class ObadhInputController: IMKInputController {
         // back over one that was offered is the strong signal: it is the user saying
         // "no, I meant this". There is no after-the-fact undo to carry that signal
         // instead, so the arrow keys are where word protection is earned.
-        if wasWordLike {
+        if wasWordLike, committed != typedRoman {
             learn(committed, keep: wasArmed && committed == typed)
         }
         CandidateWindowController.shared.endComposition(owner: self)
@@ -332,7 +336,9 @@ final class ObadhInputController: IMKInputController {
         let generation = session.generation
         let limit = session.fetchLimit
         let baseline = session.baseline
-        let autoInsert = ObadhPreferences.autoInsertActive
+        // The typo gate is behind the Settings toggle; loanword promotion is not, so
+        // the corrections themselves are fetched whenever the bar is on.
+        let allowsTypoCorrection = ObadhPreferences.autoInsertActive
         let engine = self.engine
         // IMK confines this controller to the main thread, and the only touch of it
         // below is back on the main queue, so handing the reference across is safe.
@@ -340,16 +346,16 @@ final class ObadhInputController: IMKInputController {
 
         Self.candidateQueue.async {
             let fetched = engine.compositionSuggestions(for: roman, limit: limit)
-            // Both of these are further FST traversals, and only the gate needs them,
-            // so a user who leaves autocorrect off never pays for them.
-            let baselineFrequency = autoInsert && !baseline.isEmpty ? engine.wordFrequency(baseline) : 0
-            let corrections = autoInsert ? engine.detailedCorrections(for: roman, limit: limit) : []
+            // Two further FST traversals, off the keystroke path.
+            let baselineFrequency = baseline.isEmpty ? 0 : engine.wordFrequency(baseline)
+            let corrections = engine.detailedCorrections(for: roman, limit: limit)
             DispatchQueue.main.async {
                 controller.mergeCandidates(
                     fetched,
                     generation: generation,
                     baselineFrequency: baselineFrequency,
-                    corrections: corrections
+                    corrections: corrections,
+                    allowsTypoCorrection: allowsTypoCorrection
                 )
             }
         }
@@ -363,14 +369,16 @@ final class ObadhInputController: IMKInputController {
         _ fetched: [String],
         generation: Int,
         baselineFrequency: UInt64,
-        corrections: [DetailedCorrection]
+        corrections: [DetailedCorrection],
+        allowsTypoCorrection: Bool
     ) {
         guard generation == session.generation, session.isActive else { return }
         session.mergeCandidates(fetched, generation: generation)
         if !corrections.isEmpty {
-            session.armAutoInsert(
+            session.applyCorrections(
                 baselineFrequency: baselineFrequency,
                 corrections: corrections,
+                allowsTypoCorrection: allowsTypoCorrection,
                 isProtected: { learnedWords.isProtected($0) }
             )
         }

@@ -63,13 +63,27 @@ including digits and the symbol keys documented in
 [obadh_engine](https://github.com/unmukto-org/obadh_engine).
 
 A candidate bar follows the caret when the engine has alternatives to offer for the
-word being typed. The deterministic transliteration is always the first candidate
-and starts selected, so typing that ignores the bar commits what the engine
-produces and nothing else. The arrow keys, Tab, and Control-N or Control-P move
+word being typed. The deterministic transliteration is the first candidate and
+starts selected, so typing that ignores the bar commits what the engine produces,
+unless a correction is promoted (below). The arrow keys, Tab, and Control-N or Control-P move
 through the candidates, Return or space commits the selected one, and Escape
 dismisses the bar. Number keys do not select candidates, because digits are part of
 the input scheme: `sonkha1` transliterates to সনখা১. Dragging the bar by the grip on
 its left holds it where it is dropped until the word is committed.
+
+An English word typed in Roman is offered as its Bangla spelling first, with the
+English itself second: `school` gives স্কুল then school, `computer` gives
+কম্পিউটার then computer. Space takes the Bangla and one press of the right arrow
+takes the English, so writing an English word needs no switch of input source. It
+does not wait on the Autocorrect setting, since an English word spelled in Bangla
+is not a correction of a mistake. The
+engine's own transliteration stays in the bar behind them, and stays the underlined
+inline text. What makes this safe is the engine's provenance rather than edit
+distance: the loanword channel matched the Roman word exactly (roman repair cost
+0), the word is common, and the transliteration it replaces is not a lexicon word
+at all (`school` transliterates to সছঅল). `AutoInsertGate.isTrustedLoanword` is
+the rule; the edit-cost ceilings in the same file are for typos, whose costs mean
+something.
 
 For a token with no letters in it that the engine changes, the bar offers what was
 typed alongside the Bangla: `2011` beside ২০১১, `.` beside ।, `10:30` beside ১০:৩০.
@@ -88,6 +102,9 @@ keystroke path.
 The input source's menu in the menu bar has one item, Settings, which opens a pane
 for turning the bar on and off and for how many suggestions it shows. Settings are
 stored in `UserDefaults` and read on the next keystroke.
+
+Autocorrect covers typo correction only. The English words offered as their Bangla
+spelling come with the bar itself.
 
 The pane says "suggestions" where the code and the engine say "candidates", and
 its Autocorrect section covers only part of what the engine calls autocorrect.

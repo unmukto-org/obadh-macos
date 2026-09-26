@@ -1,0 +1,59 @@
+import Foundation
+import Testing
+
+private final class BundleToken {}
+
+/// Loanword promotion against the real engine and the bundled lexicon, since what
+/// makes it safe is the engine's own provenance: an exact match on the Roman side
+/// (repair cost 0) for a common word, over a baseline that is not a word.
+@Suite(.serialized)
+struct LoanwordIntegrationTests {
+    let engine = ObadhBridgeClient.shared
+
+    init() {
+        _ = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+    }
+
+    /// Composes `roman` the way `ObadhInputController` does: the synchronous
+    /// transliteration first, then the fetch merged in behind it.
+    private func compose(_ roman: String) -> CompositionSession {
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in roman { session.append(character) }
+        session.mergeCandidates(
+            engine.compositionSuggestions(for: roman, limit: session.fetchLimit),
+            generation: session.generation
+        )
+        session.applyCorrections(
+            baselineFrequency: engine.wordFrequency(session.baseline),
+            corrections: engine.detailedCorrections(for: roman, limit: session.fetchLimit),
+            // As it is with autocorrect off, which is the default: the loanword is
+            // still offered.
+            allowsTypoCorrection: false,
+            isProtected: { _ in false }
+        )
+        return session
+    }
+
+    @Test(arguments: [
+        ("school", "স্কুল"),
+        ("office", "অফিস"),
+        ("computer", "কম্পিউটার"),
+        ("doctor", "ডাক্তার"),
+        ("hospital", "হাসপাতাল"),
+    ])
+    func typingAnEnglishWordOffersItsBanglaSpellingThenTheEnglish(roman: String, bangla: String) {
+        let session = compose(roman)
+        #expect(session.candidates.first == bangla)
+        #expect(session.candidates.dropFirst().first == roman)
+        #expect(session.selected == bangla)
+    }
+
+    /// Bangla typed as Bangla is untouched: the deterministic transliteration stays
+    /// first, and nothing offers the Roman back.
+    @Test(arguments: ["amar", "bangla", "likhchi"])
+    func leavesOrdinaryBanglaAlone(roman: String) {
+        let session = compose(roman)
+        #expect(session.candidates.first == engine.transliterate(roman))
+        #expect(!session.candidates.contains(roman))
+    }
+}
