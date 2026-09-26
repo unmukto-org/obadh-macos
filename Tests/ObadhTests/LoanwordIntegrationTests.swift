@@ -48,6 +48,16 @@ struct LoanwordIntegrationTests {
         #expect(session.selected == bangla)
     }
 
+    /// The engine matches the English word whatever its case, so the promotion has
+    /// to hold for the capitalisation people actually type, and the second candidate
+    /// keeps exactly what they typed.
+    @Test(arguments: ["School", "SCHOOL", "ScHoOl"])
+    func matchesTheEnglishWordInAnyCase(roman: String) {
+        let session = compose(roman)
+        #expect(session.candidates.first == "স্কুল")
+        #expect(session.candidates.dropFirst().first == roman)
+    }
+
     /// Bangla typed as Bangla is untouched: the deterministic transliteration stays
     /// first, and nothing offers the Roman back.
     @Test(arguments: ["amar", "bangla", "likhchi"])
