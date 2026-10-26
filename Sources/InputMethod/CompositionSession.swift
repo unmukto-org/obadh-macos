@@ -138,6 +138,11 @@ final class CompositionSession {
         // re-resolved when this keystroke's fetch lands.
         armedCorrection = nil
         guard isActive else {
+            // Backspace emptied the buffer. The marked text is drawn from
+            // `deterministic`, so leaving it set re-marks the last letter instead of
+            // clearing it, and the next backspace, no longer ours, reaches the host
+            // as a literal \u{08} committed in its place.
+            deterministic.removeAll(keepingCapacity: true)
             candidates.removeAll(keepingCapacity: true)
             return
         }

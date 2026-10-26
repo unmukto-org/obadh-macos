@@ -112,6 +112,9 @@ struct CompositionSessionTests {
         #expect(session.deleteBackward())
         #expect(!session.isActive)
         #expect(session.candidates.isEmpty)
+        // The marked text is drawn from the baseline, so it must empty too, or the
+        // last letter is re-marked rather than removed.
+        #expect(session.baseline.isEmpty)
         #expect(!session.deleteBackward())
     }
 }
