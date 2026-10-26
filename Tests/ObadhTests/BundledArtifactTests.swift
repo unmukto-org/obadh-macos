@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -34,6 +35,22 @@ struct BundledArtifactTests {
     /// The same value is pinned in obadh-ios, which ships the identical artifact.
     @Test func autocorrectArtifactMatchesThePinnedFingerprint() {
         #expect(engine.autocorrectFingerprint() == 16_395_964_778_339_222_933)
+    }
+
+    /// The loanword lexicon has no engine fingerprint, so its bytes are pinned
+    /// instead. It changes with engine releases (0.9.5 added 74 pairs), and must be
+    /// the copy released with the linked engine: this is the SHA-256 of
+    /// obadh_engine v0.9.5's `docs/assets/autocorrect/en_bn_loanwords.fst`, which
+    /// obadh-ios ships and pins too.
+    @Test func loanwordArtifactMatchesTheEngineRelease() throws {
+        let url = try #require(Bundle(for: BundleToken.self).url(
+            forResource: "en_bn_loanwords",
+            withExtension: "fst",
+            subdirectory: "ObadhModels/autocorrect"
+        ))
+        let digest = SHA256.hash(data: try Data(contentsOf: url))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        #expect(hex == "2d92cda223dfa405ff9f1e8e3f72051cf99be510b94fee5702395f0dfd20bf4a")
     }
 
     @Test(arguments: [
