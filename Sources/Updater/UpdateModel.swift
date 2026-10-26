@@ -86,8 +86,11 @@ final class UpdateModel {
             // The newest release is not newer and predates updates: an answer, and
             // nothing to offer. Any other failure is retried on schedule.
             if case .withoutPackage(let version) = error, !(version > installed) {
+                updateLog.notice("scheduled check: latest \(version.description, privacy: .public) has no package and is not newer than \(installed.description, privacy: .public)")
                 defaults.checkedAt = Date()
                 defaults.availableVersion = nil
+            } else {
+                updateLog.notice("scheduled check failed: \(error.description, privacy: .public)")
             }
             return nil
         }
@@ -121,6 +124,7 @@ final class UpdateModel {
         } catch {
             guard !Task.isCancelled else { return }
             if case .withoutPackage(let version) = error, !(version > installed) {
+                updateLog.notice("check: latest \(version.description, privacy: .public) has no package and is not newer than \(installed.description, privacy: .public)")
                 defaults.checkedAt = Date()
                 defaults.availableVersion = nil
                 phase = .upToDate(installed)

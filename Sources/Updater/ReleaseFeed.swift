@@ -101,7 +101,7 @@ struct FeedSource: Equatable, Sendable {
     }
 }
 
-enum FeedError: Error, Equatable {
+enum FeedError: Error, Equatable, CustomStringConvertible {
     /// No connection, or the server did not answer.
     case unreachable(String)
     /// GitHub's unauthenticated limit, 60 requests an hour per address.
@@ -113,6 +113,16 @@ enum FeedError: Error, Equatable {
     /// updater existed is. Not an error when that release is not newer than what is
     /// installed: there is nothing to update to either way.
     case withoutPackage(ReleaseVersion)
+
+    var description: String {
+        switch self {
+        case .unreachable(let reason): reason
+        case .rateLimited: "GitHub is limiting requests from this network."
+        case .badStatus(let status): "GitHub answered \(status)."
+        case .invalid(let reason): reason
+        case .withoutPackage(let version): "Release \(version) has no \(ReleaseIdentity.packageAssetName) to install."
+        }
+    }
 }
 
 enum ReleaseFeed {

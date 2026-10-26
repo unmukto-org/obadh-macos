@@ -54,12 +54,22 @@ enum UpdateNetwork {
 /// has to pass `PackageVerifier`. They exist to stop a truncated, padded or swapped
 /// download early, with a clear reason.
 final class PackageDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    enum Failure: Error, Equatable {
+    enum Failure: Error, Equatable, CustomStringConvertible {
         case transfer(String)
         case badStatus(Int)
         case size(expected: Int64, actual: Int64)
         case digest
         case io(String)
+
+        var description: String {
+            switch self {
+            case .transfer(let reason): reason
+            case .badStatus(let status): "The server answered \(status)."
+            case .size(let expected, let actual): "The download is \(actual) bytes; the release says \(expected)."
+            case .digest: "The download does not match the checksum GitHub published for it."
+            case .io(let reason): reason
+            }
+        }
     }
 
     private let asset: Release.Asset

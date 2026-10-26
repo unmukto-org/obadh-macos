@@ -123,8 +123,11 @@ enum PackageVerifier {
 
         static func evaluate(_ result: Tool.Result) throws(Rejection) {
             guard !result.timedOut else { throw .signature("Checking the signature timed out.") }
-            guard result.status == 0 else { throw .signature("The package is not signed: \(result.output.firstLine)") }
-            try parse(result.output).validate()
+            let report = parse(result.output)
+            guard result.status == 0 else {
+                throw .signature("The package's signature is not valid (\(report.status ?? "no status")).")
+            }
+            try report.validate()
         }
 
         func validate() throws(Rejection) {
