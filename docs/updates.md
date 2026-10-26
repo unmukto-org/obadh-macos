@@ -129,6 +129,35 @@ signature.
 | Malware running as the user, editing the update state | It can only change what is offered. Installing still requires everything above, and the user's password. |
 | A theft of the Developer ID private key | Not defended against here. The key exists only on the release Mac. |
 
+## Replacing the running input method
+
+An update replaces an input method that every app may be connected to, and macOS
+is unforgiving about how that happens. Three things, each measured on macOS 26:
+
+1. **A signal death counts as a crash.** The package's preinstall script stops the
+   input method with SIGTERM, and macOS's input method agent records a process
+   killed by a signal (`exitStatus (15)`) as a crash. After a few within a minute or
+   two it logs that the input method "died too many times recently" and bars it
+   from launching for every app already running; those apps type Latin until each
+   is quit. So the input method answers SIGTERM by quitting normally, which the
+   agent records as `exitStatus (0)` and does not count.
+2. **A text field created in the gap can stay detached.** Between the old input
+   method stopping and a new one starting there is none, and a field created then
+   (a new browser tab, say) can stay detached even after one starts. So the
+   installer and Obadh Updater note which input method processes are running before
+   they install and, once those are gone, start the installed one through
+   LaunchServices, the way the agent does (`InputMethodHandover`), only when none is
+   running. The gap shrinks to the moment it takes to launch, while their own
+   window is in front, and the agent hands every app the new endpoint as it
+   registers.
+3. **An app in front and typing through the swap loses it until it is switched
+   away from and back.** Nothing on our side can reach into that app. In an update
+   the updater's window and the password prompt are in front, so it does not arise;
+   apps in the background reconnect, and new ones start connected.
+
+Never kill the input method repeatedly while testing (see 1): use a separate user
+account or a VM for anything that replaces it more than once every few minutes.
+
 ## Testing a release before it is published
 
 Publishing to the real repository would offer the release to everyone, so a
