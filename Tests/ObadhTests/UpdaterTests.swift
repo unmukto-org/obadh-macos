@@ -754,9 +754,11 @@ struct InstallStartTests {
         #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.1"), installedIsTrusted: { true }) == .download)
     }
 
-    @Test func aNewerInstallIsUpToDate() {
-        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.3"), installedIsTrusted: { false })
+    @Test func aNewerInstallIsUpToDateOnlyIfItVerifies() {
+        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.3"), installedIsTrusted: { true })
             == .newerInstalled(ReleaseVersion("1.3")!))
+        // A newer Info.plist over damaged code is no more evidence than an equal one.
+        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.3"), installedIsTrusted: { false }) == .damaged)
     }
 
     /// The same version on disk counts as installed only if its code verifies. A

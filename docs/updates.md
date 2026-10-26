@@ -119,10 +119,10 @@ may still be changing files, so nothing is retried or started automatically, and
 window offers the manual reinstall.
 
 Try Again checks what is installed before downloading (`InstallStart`): this version
-already in place counts only if its code passes the signature requirement; if it
-does not, the window says Obadh needs reinstalling and offers the download. A check
-that finds the newest release installed but failing that requirement says the same,
-never "up to date".
+or a newer one in place counts only if its code passes the signature requirement;
+if it does not, the window says Obadh needs reinstalling and offers the download. A
+check that finds the newest release or a newer one installed but failing that
+requirement says the same, never "up to date".
 
 ### The installer's root step
 
@@ -138,11 +138,15 @@ size, and verifies that copy with the same checks as `PackageVerifier`: the
 `pkgutil` chain and team, notarization, Gatekeeper's verdict, and the package
 identity from `PackageInfo`. Instead of "newer than installed" it requires exactly
 the installer's own version, since the installer is also how someone reinstalls or
-goes back a version on purpose. Every tool it runs is time-limited, stopped with
-TERM and then KILL, by a watchdog that can only signal while its own call is still
-running. If `installer` fails after writing the payload, the script checks the
-installed bundle with `codesign` against the same requirement before calling it
-installed.
+goes back a version on purpose. Every tool it runs is time-limited by a supervisor
+that stays in control (`bounded`, perl's fork, setpgrp, waitpid and kill): the tool
+runs in a process group of its own with its output in a file, never a pipe, and at
+the deadline the supervisor records that it fired and sends SIGKILL to that group.
+It reaps the tool only afterwards, so the IDs it signals cannot have been reused,
+and a timeout is read from that record, never inferred from an exit status. Without
+`/usr/bin/perl` the install stops before changing anything. If `installer` fails
+after writing the payload, the script checks the installed bundle with `codesign`
+against the same requirement before calling it installed.
 
 Whether the package must be signed is decided when the installer is built, never at
 run time: a released installer always requires it. Only `scripts/package.sh

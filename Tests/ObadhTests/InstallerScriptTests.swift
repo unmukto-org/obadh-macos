@@ -128,29 +128,63 @@ struct InstallerScriptTests {
         #expect(PrivilegedInstallScript.command(package: "/x.pkg", version: "1.1").hasSuffix(" 1"))
     }
 
-    /// Runs `bounded` from the root script.
-    private func bounded(_ command: String) -> (Tool.Result, TimeInterval) {
+    /// Runs `command` after the root script's functions, with $1 a scratch
+    /// directory, under an independent outer limit: a supervisor that failed to
+    /// enforce its own would fail the test, not hang it.
+    private func script(_ command: String, functions: String = PrivilegedInstallScript.functions) -> (Tool.Result, TimeInterval) {
         let work = try! FileSafety.makePrivateDirectory(prefix: "org.unmukto.obadh.tests")
         defer { try? FileManager.default.removeItem(at: work) }
         let started = Date()
-        let result = Tool.run("/bin/sh", ["-c", PrivilegedInstallScript.functions + "BOUNDED_DIR=\"$1\"; " + command, "sh", work.path], timeout: 30)
-        let leftover = (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []
-        #expect(leftover.isEmpty, "flags left behind: \(leftover)")
+        let result = Tool.run("/bin/sh", ["-c", functions + command, "sh", work.path], timeout: 30)
+        #expect(!result.timedOut, "the outer limit had to stop it")
         return (result, Date().timeIntervalSince(started))
     }
 
-    @Test func boundedStopsACommandThatRunsTooLong() {
-        let (result, elapsed) = bounded("bounded 1 /bin/sleep 20; echo \"status $?\"")
-        #expect(result.output.contains("status 124"), "\(result.output)")
+    /// The limit holds against a command that ignores every catchable signal.
+    @Test func boundedEnforcesTheLimitWhateverTheCommandDoesWithSignals() {
+        let (result, elapsed) = script(#"""
+            bounded 2 "$1/out" /bin/sh -c 'trap "" ALRM TERM HUP INT; while :; do /bin/sleep 1; done'
+            echo "status $? expired $expired"
+            """#)
+        #expect(result.output.contains("status 124 expired 1"), "\(result.output)")
         #expect(elapsed < 10)
     }
 
-    @Test func boundedPassesStatusAndOutputThroughAndReturnsAtOnce() {
-        let (result, elapsed) = bounded(#"out=$(bounded 20 /bin/echo hi); echo "[$out]"; bounded 20 /bin/sh -c 'exit 3'; echo "status $?""#)
-        #expect(result.output.contains("[hi]"))
-        #expect(result.output.contains("status 3"))
-        // The watchdog holds none of the output: $(...) does not wait out its timer.
+    /// Whatever the command started goes with it, and its output was never a pipe
+    /// that could keep the caller waiting.
+    @Test func boundedStopsWhatTheCommandStarted() {
+        let (result, elapsed) = script(#"""
+            bounded 1 "$1/out" /bin/sh -c '/bin/sleep 37 & wait'
+            echo "status $? expired $expired"
+            /bin/sleep 0.5
+            /bin/ps -axo command= | /usr/bin/grep -cx '/bin/sleep 37' || true
+            """#)
+        #expect(result.output.contains("status 124 expired 1"), "\(result.output)")
+        #expect(result.output.hasSuffix("0\n"), "a process the command started is still running: \(result.output)")
+        #expect(elapsed < 8)
+    }
+
+    /// A command that finishes keeps its status and output, and returns at once.
+    /// Exiting 124 by itself is not a timeout: $expired says which it was.
+    @Test func boundedPassesStatusAndOutputThrough() {
+        let (result, elapsed) = script(#"""
+            bounded 20 "$1/out" /bin/sh -c 'echo hi; exit 3'; echo "status $? expired $expired"
+            written "$1/out"
+            bounded 20 "$1/out" /bin/sh -c 'exit 124'; echo "status $? expired $expired"
+            """#)
+        #expect(result.output.contains("status 3 expired 0"))
+        #expect(result.output.contains("hi"))
+        #expect(result.output.contains("status 124 expired 0"))
         #expect(elapsed < 5)
+    }
+
+    /// Without the supervisor nothing runs: the install stops before changing anything.
+    @Test func withoutPerlNothingRuns() {
+        let functions = PrivilegedInstallScript.functions.replacingOccurrences(of: "/usr/bin/perl", with: "/nonexistent/perl")
+        let (result, _) = script(#"bounded 5 "$1/out" /bin/echo ran; echo "not reached""#, functions: functions)
+        #expect(result.status == PrivilegedInstallScript.Status.missingTool.rawValue)
+        #expect(!result.output.contains("ran"))
+        #expect(!result.output.contains("not reached"))
     }
 
     /// The installer's script locks with lockf(1) and Obadh Updater's root step with

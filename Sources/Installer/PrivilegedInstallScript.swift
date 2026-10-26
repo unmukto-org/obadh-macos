@@ -14,7 +14,8 @@ import Foundation
 /// root would be the same hole by another door. The policy matches
 /// `PackageVerifier`'s, check for check, and like it fails closed: a tool that
 /// fails or does not finish in time, an output line that is not exactly as expected,
-/// or a missing field ends the install before anything is changed.
+/// or a missing field ends the install before anything is changed. Every tool runs
+/// under a supervisor that enforces its time limit (`bounded`).
 ///
 /// One difference: there is no "newer than installed" rule, since the installer is
 /// also how a user deliberately reinstalls or goes back to an earlier version. The
@@ -33,6 +34,9 @@ enum PrivilegedInstallScript {
         /// The installer did not finish in time. What is installed is unknown: the
         /// transaction may still complete after the tool was stopped.
         case installerTimedOut = 73
+        /// A tool the script needs to enforce its time limits is missing. Nothing
+        /// was changed.
+        case missingTool = 74
     }
 
     /// Whether the package must be signed by this team and notarized. Decided when
@@ -66,38 +70,69 @@ enum PrivilegedInstallScript {
     static let functions = #"""
         fail() { echo "$2" >&2; exit "$1"; }
 
-        # bounded SECONDS COMMAND...: runs COMMAND, stopping it if it has not finished
-        # after SECONDS: TERM, then KILL five seconds later, so stopping is bounded too.
-        # Returns COMMAND's status, or 124 when it was stopped. The watchdog holds none
-        # of COMMAND's output, so $(bounded ...) returns as soon as COMMAND does. It
-        # signals only while a flag file of this call exists, and the flag goes the
-        # moment COMMAND finishes: a watchdog that outlives its call can never signal
-        # a process ID the system has since reused. Flags live in $BOUNDED_DIR.
+        # bounded SECONDS OUTPUT COMMAND...: runs COMMAND with its standard output and
+        # error in the file OUTPUT, and returns its status, or 124 if it ran out of time.
+        #
+        # A supervisor stays in control the whole time, so the limit holds whatever
+        # the command does with signals. It runs COMMAND in a process group of its
+        # own and polls it; at the deadline it records that it fired (OUTPUT.expired)
+        # and sends SIGKILL, which cannot be caught or ignored, to that group, which
+        # also takes down whatever the command started in it. The supervisor does not
+        # reap the command until after that, so the command's process and group IDs
+        # stay reserved and no other process can be hit. Expiry is read from the
+        # record, never inferred from how the command ended. Output goes to a file,
+        # never a pipe, so nothing the command leaves running can hold this script up.
+        #
+        # The supervisor is perl's fork, setpgrp, waitpid and kill. Without
+        # /usr/bin/perl the install stops here, before anything is changed.
+        SUPERVISOR='use POSIX ":sys_wait_h";
+            my ($limit, $output) = splice(@ARGV, 0, 2);
+            my $pid = fork;
+            exit 125 unless defined $pid;
+            if ($pid == 0) {
+                setpgrp(0, 0);
+                open(STDIN, "<", "/dev/null") or exit 126;
+                open(STDOUT, ">", $output) or exit 126;
+                open(STDERR, ">&", \*STDOUT) or exit 126;
+                exec { $ARGV[0] } @ARGV;
+                exit 126;
+            }
+            my $deadline = time + $limit;
+            while (1) {
+                my $done = waitpid($pid, WNOHANG);
+                exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8)) if $done == $pid;
+                if (time >= $deadline) {
+                    open(my $record, ">", "$output.expired") or exit 125;
+                    close($record);
+                    kill("KILL", -$pid);
+                    waitpid($pid, 0);
+                    exit 124;
+                }
+                select(undef, undef, undef, 0.1);
+            }'
+
+        # Also sets $expired to 1 when the limit was reached and 0 otherwise, which
+        # is what callers that must tell a timeout apart test: a command can exit 124
+        # by itself.
         bounded() {
-            limit=$1; shift
-            flag=$(/usr/bin/mktemp "$BOUNDED_DIR/running.XXXXXXXX") || return 125
-            "$@" &
-            child=$!
-            (
-                /bin/sleep "$limit"
-                [ -e "$flag" ] && /bin/kill -TERM "$child"
-                /bin/sleep 5
-                [ -e "$flag" ] && /bin/kill -KILL "$child"
-            ) </dev/null >/dev/null 2>&1 &
-            watchdog=$!
-            if wait "$child"; then result=0; else result=$?; fi
-            /bin/rm -f "$flag"
-            /bin/kill "$watchdog" 2>/dev/null || true
-            wait "$watchdog" 2>/dev/null || true
-            case $result in 143|137) return 124 ;; esac
+            limit=$1 output=$2; shift 2
+            [ -x /usr/bin/perl ] || fail 74 "This Mac has no /usr/bin/perl, which time-limits each step of the install. Nothing was changed."
+            /bin/rm -f "$output.expired"
+            expired=0
+            /usr/bin/perl -e "$SUPERVISOR" "$limit" "$output" "$@" && result=0 || result=$?
+            [ -e "$output.expired" ] && { expired=1; return 124; }
             return "$result"
         }
 
+        # What a bounded command wrote, at most 64 KiB of it.
+        written() { /usr/bin/head -c 65536 "$1"; }
+
         verify_package() {
             pkg=$1 work=$2 expected=$3 require=$4
-            BOUNDED_DIR=$work
+            out=$work/output
             if [ "$require" = 1 ]; then
-                sig=$(bounded 60 /usr/sbin/pkgutil --check-signature "$pkg" 2>&1) || fail 68 "The package's signature is not valid."
+                bounded 60 "$out" /usr/sbin/pkgutil --check-signature "$pkg" || fail 68 "The package's signature is not valid."
+                sig=$(written "$out")
                 printf '%s\n' "$sig" | /usr/bin/grep -Fqx '   Status: signed by a developer certificate issued by Apple for distribution' \
                     || fail 68 "The package is not signed for distribution."
                 printf '%s\n' "$sig" | /usr/bin/grep -Fqx '   Notarization: trusted by the Apple notary service' \
@@ -111,17 +146,18 @@ enum PrivilegedInstallScript {
                     || fail 68 "The signature does not chain through Developer ID."
                 [ "$(printf '%s\n' "$chain" | /usr/bin/sed -n 3p)" = '    3. Apple Root CA' ] \
                     || fail 68 "The signature does not chain to Apple's root."
-                gk=$(bounded 120 /usr/sbin/spctl --assess --type install -vv "$pkg" 2>&1) || fail 68 "Gatekeeper rejects the package."
+                bounded 120 "$out" /usr/sbin/spctl --assess --type install -vv "$pkg" || fail 68 "Gatekeeper rejects the package."
+                gk=$(written "$out")
                 printf '%s\n' "$gk" | /usr/bin/grep -Fqx "$pkg: accepted" || fail 68 "Gatekeeper does not accept the package."
                 printf '%s\n' "$gk" | /usr/bin/grep -Fqx 'source=Notarized Developer ID' \
                     || fail 68 "Gatekeeper does not see notarized Developer ID software."
                 printf '%s\n' "$gk" | /usr/bin/grep -Eqx 'origin=Developer ID Installer: [^()]+ \(TEAM\)' \
                     || fail 68 "Gatekeeper reports another origin."
             fi
-            bounded 120 /usr/sbin/pkgutil --expand "$pkg" "$work/expanded" >/dev/null 2>&1 || fail 68 "The package could not be opened."
+            bounded 120 "$out" /usr/sbin/pkgutil --expand "$pkg" "$work/expanded" || fail 68 "The package could not be opened."
             info=$work/expanded/PackageInfo
             [ -f "$info" ] && [ ! -L "$info" ] || fail 68 "The package has no PackageInfo; it is not a component package."
-            field() { bounded 10 /usr/bin/xmllint --nonet --xpath "string($1)" "$info" 2>/dev/null; }
+            field() { bounded 10 "$out" /usr/bin/xmllint --nonet --xpath "string($1)" "$info" && written "$out"; }
             [ "$(field '/pkg-info/@identifier')" = 'PACKAGE_ID' ] || fail 68 "The package is not PACKAGE_ID."
             [ "$(field '/pkg-info/@install-location')" = 'INSTALL_DIRECTORY' ] || fail 68 "The package installs elsewhere."
             [ "$(field '/pkg-info/@auth')" = root ] && [ "$(field '/pkg-info/@relocatable')" = false ] \
@@ -159,11 +195,11 @@ enum PrivilegedInstallScript {
         done
         work=$(/usr/bin/mktemp -d /private/var/root/org.unmukto.obadh.install.XXXXXXXX) || fail 67 "No work directory."
         trap '/bin/rm -rf "$work"' EXIT
-        BOUNDED_DIR=$work
+        out=$work/output
 
         # -RP copies a link, a FIFO or a directory as itself instead of following or
         # reading it, so what lands here is refused below rather than blocking.
-        bounded 60 /bin/cp -RP "$src" "$work/Obadh.pkg" 2>/dev/null || fail 67 "The package could not be copied."
+        bounded 60 "$out" /bin/cp -RP "$src" "$work/Obadh.pkg" || fail 67 "The package could not be copied."
         pkg=$work/Obadh.pkg
         [ -f "$pkg" ] && [ ! -L "$pkg" ] || fail 67 "The package is not a regular file."
         size=$(/usr/bin/stat -f %z "$pkg")
@@ -172,24 +208,26 @@ enum PrivilegedInstallScript {
         verify_package "$pkg" "$work" "$expected" "$require"
 
         status=0
-        bounded 900 /usr/sbin/installer -pkg "$pkg" -target / || status=$?
+        bounded 900 "$work/installer.log" /usr/sbin/installer -pkg "$pkg" -target / || status=$?
         [ "$status" = 0 ] && exit 0
-        [ "$status" = 124 ] && fail 73 "The installer did not finish in time. Obadh may be partly installed; run Install Obadh again."
+        [ "$expired" = 1 ] && fail 73 "The installer did not finish in time. Obadh may be partly installed; run Install Obadh again."
 
         # The installer failed. A late step can fail after the payload is written,
         # so what is on disk decides: this version, with code that verifies, is
         # installed.
-        version=$(bounded 10 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$installed_app/Contents/Info.plist" 2>/dev/null || true)
+        version=''
+        bounded 10 "$out" /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$installed_app/Contents/Info.plist" \
+            && version=$(written "$out")
         if [ "$version" = "$expected" ]; then
             if [ "$require" = 1 ]; then
-                bounded 120 /usr/bin/codesign --verify --strict --deep -R='INSTALLED_REQUIREMENT' "$installed_app" >/dev/null 2>&1 \
+                bounded 120 "$out" /usr/bin/codesign --verify --strict --deep -R='INSTALLED_REQUIREMENT' "$installed_app" \
                     && fail 71 "Obadh $expected is installed, but the installer reported a problem."
             else
-                bounded 120 /usr/bin/codesign --verify --strict --deep "$installed_app" >/dev/null 2>&1 \
+                bounded 120 "$out" /usr/bin/codesign --verify --strict --deep "$installed_app" \
                     && fail 71 "Obadh $expected is installed, but the installer reported a problem."
             fi
         fi
-        fail 69 "The installer failed."
+        fail 69 "The installer failed: $(/usr/bin/tail -n 3 "$work/installer.log" | /usr/bin/tr '\n' ' ')"
         """#
         .replacingOccurrences(of: "INPUT_METHOD_PATH", with: ReleaseIdentity.inputMethodPath)
         .replacingOccurrences(of: "INSTALLED_REQUIREMENT", with: ReleaseIdentity.installedRequirement)

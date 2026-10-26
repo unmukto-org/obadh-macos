@@ -162,9 +162,9 @@ final class UpdateModel {
         if release.version > installed {
             defaults.availableVersion = release.version
             phase = .available(release, installed: installed)
-        } else if release.version == installed, RootInstall.signatureProblem(at: ReleaseIdentity.inputMethodPath) != nil {
-            // The newest release is what is installed, but the copy does not verify:
-            // not "up to date", and not something to reinstall automatically.
+        } else if RootInstall.signatureProblem(at: ReleaseIdentity.inputMethodPath) != nil {
+            // What is installed is the newest release or newer, but its code does not
+            // verify: not "up to date", and not something to reinstall automatically.
             fail(.damaged, Self.damagedMessage, "Version \(installed) is installed but does not pass its signature check.", release)
         } else {
             defaults.availableVersion = nil
