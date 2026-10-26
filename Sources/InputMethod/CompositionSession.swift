@@ -50,8 +50,9 @@ final class CompositionSession {
 
     /// Whether the active token is a word, rather than punctuation or bare digits.
     ///
-    /// Two things use this. The bar does not ask the lexicon about a token with no
-    /// letters in it, which saves an FST traversal per punctuation keystroke, and
+    /// Two things use this. The fetch skips the corrections and the word frequency
+    /// for a token with no letters in it, since no correction channel applies to
+    /// one (the bar still fetches for it, which is how `:)` gets its emoji), and
     /// nothing letter-less is ever learned as a personal word.
     ///
     /// It began as a correctness fix: engine 0.9.0 answered `,` `.` `?` `!` `-`
@@ -66,10 +67,53 @@ final class CompositionSession {
     /// what to show is the client's call, so `romanAlternative` below does it here.
     var isWordLike: Bool { roman.contains(where: \.isLetter) }
 
-    /// What the marked text shows: always the deterministic transliteration, never
-    /// the selected candidate, so the inline preview matches the engine and the bar
-    /// is where alternatives live.
+    /// Whether committing `committed` for the token `roman` says anything about a
+    /// word the user means, and so belongs in `LearnedWordStore`.
+    ///
+    /// Both sides must have a letter. A token without one is punctuation or digits.
+    /// A commit without one is an emoji picked for an emoticon: `:D` has a letter,
+    /// 😄 does not, and an emoji is not a spelling to protect. Committing the Roman
+    /// itself (the English behind a loanword, or a literal like `xD`) is not a
+    /// Bangla word either. Nor is anything that begins with a combining mark, which
+    /// no Bangla word does: `:D` committed as typed is ঃড, and measured, testing
+    /// emoticons put ঃড in the store at a score of 2.4.
+    static func isLearnable(_ committed: String, typedRoman roman: String) -> Bool {
+        roman.contains(where: \.isLetter)
+            && committed.contains(where: \.isLetter)
+            && committed != roman
+            && !beginsWithCombiningMark(committed)
+    }
+
+    private static func beginsWithCombiningMark(_ text: String) -> Bool {
+        guard let first = text.unicodeScalars.first else { return false }
+        return combiningMarks.contains(first.properties.generalCategory)
+    }
+
+    /// The deterministic transliteration: what a commit inserts unless the bar's
+    /// selection moved, and what everything that asks "what did they type" reads.
     var baseline: String { deterministic }
+
+    /// What the marked text shows: the deterministic transliteration, never the
+    /// selected candidate, so the inline preview matches the engine and the bar is
+    /// where alternatives live.
+    ///
+    /// Except when the transliteration begins with a combining mark, which is what
+    /// a token starting with `:` `^` `qq` or `ng` gives (ঃ ঁ ং), and so every
+    /// emoticon with eyes. Marked text that begins with a mark is broken in Chrome's
+    /// rich editors (Reddit, Gmail, any contenteditable): the mark joins the space
+    /// before it into one grapheme, the composition range snaps past it, and every
+    /// update and the commit leave it behind. Measured on Chrome: `ami :D` committed
+    /// as typed gave আমি ঃঃড, and picking 😄 gave আমি ঃ😄. A textarea was unaffected.
+    /// The Roman shows instead: it is what was typed, it is what iOS previews for an
+    /// emoticon, and if a host ever keeps the marked text itself, that is the text
+    /// it keeps. Commit still inserts the baseline, as the bar shows.
+    var markedText: String {
+        Self.beginsWithCombiningMark(deterministic) ? roman : deterministic
+    }
+
+    private static let combiningMarks: Set<Unicode.GeneralCategory> = [
+        .nonspacingMark, .spacingMark, .enclosingMark,
+    ]
 
     /// The Roman the user typed, offered as a candidate when the engine turned it
     /// into something else and it is not a word.
@@ -84,9 +128,10 @@ final class CompositionSession {
     ///
     /// Word-like tokens are excluded on purpose. Nobody wants Latin `amar` offered
     /// beside আমার, and a literal there would push a real correction out of the bar.
+    /// (An emoticon with a letter in it, `:D`, still gets its literal: the engine's
+    /// fetch returns it ahead of the emoji.)
     private var romanAlternative: String? {
         guard !isWordLike, !roman.isEmpty else { return nil }
-        let deterministic = candidates.first ?? ""
         return deterministic == roman ? nil : roman
     }
 
@@ -160,8 +205,12 @@ final class CompositionSession {
     func mergeCandidates(_ fetched: [String], generation: Int) {
         guard generation == self.generation, isActive, !deterministic.isEmpty else { return }
 
+        // The Roman literal stays where the keystroke put it. A fetch for `10:30`
+        // returns only ১০:৩০, so rebuilding from the fetch alone would take away
+        // the one way to type Latin digits.
         var merged: [String] = [deterministic]
-        var seen: Set<String> = [deterministic]
+        if let literal = romanAlternative { merged.append(literal) }
+        var seen = Set(merged)
         for text in fetched where !text.isEmpty {
             guard seen.insert(text).inserted else { continue }
             merged.append(text)

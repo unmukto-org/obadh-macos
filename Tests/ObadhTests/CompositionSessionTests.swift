@@ -180,4 +180,104 @@ struct RomanAlternativeTests {
         let session = session("amar", ["amar": "আমার"])
         #expect(session.candidates == ["আমার"])
     }
+
+    /// Letterless tokens are fetched now, for their emoticons, and the fetch for
+    /// most of them is just the baseline. The merge must not take the literal away.
+    @Test func keepsTheLiteralWhenTheFetchLands() {
+        let session = session("10:30", ["10:30": "১০:৩০"])
+        session.mergeCandidates(["১০:৩০"], generation: session.generation)
+        #expect(session.candidates == ["১০:৩০", "10:30"])
+        #expect(session.selected == "১০:৩০")
+    }
+
+    /// The engine answers an emoticon with its literal, then the emoji. Both go
+    /// behind the baseline, which stays selected: the emoji is a choice, never a
+    /// replacement.
+    @Test func offersAnEmoticonsEmojiBehindTheBaseline() {
+        let session = session(":)", [":)": "ঃ)"])
+        session.mergeCandidates([":)", "😃"], generation: session.generation)
+        #expect(session.candidates == ["ঃ)", ":)", "😃"])
+        #expect(session.selected == "ঃ)")
+        session.moveSelection(by: 2)
+        #expect(session.takeCommit() == "😃")
+    }
+
+    /// The smallest bar the settings allow still has room for the emoji.
+    @Test func theEmojiFitsTheSmallestBar() {
+        let engine = FakeEngine()
+        engine.transliterations = [":)": "ঃ)"]
+        let session = CompositionSession(engine: engine, candidateLimit: { ObadhPreferences.candidateCountRange.lowerBound })
+        for character in ":)" { session.append(character) }
+        session.mergeCandidates([":)", "😃"], generation: session.generation)
+        #expect(session.candidates == ["ঃ)", ":)", "😃"])
+    }
+}
+
+/// The marked text, which is the deterministic word unless that would begin with a
+/// combining mark: Chrome's rich editors leave a leading mark behind on every update
+/// and on the commit.
+struct MarkedTextTests {
+    private func session(_ text: String, _ transliteration: String) -> CompositionSession {
+        let engine = FakeEngine()
+        engine.transliterations = [text: transliteration]
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in text { session.append(character) }
+        return session
+    }
+
+    @Test func isTheDeterministicWord() {
+        #expect(session("ami", "আমি").markedText == "আমি")
+    }
+
+    @Test(arguments: [
+        (":D", "ঃড"),     // Mc, visarga
+        ("^_^", "ঁ_ঁ"),   // Mn, chandrabindu
+        ("ng", "ং"),      // Mc, anusvara
+    ])
+    func isTheRomanWhenTheWordWouldBeginWithAMark(roman: String, bangla: String) {
+        let session = session(roman, bangla)
+        #expect(session.markedText == roman)
+        // Only the preview changes: space still inserts the Bangla.
+        #expect(session.baseline == bangla)
+        #expect(session.selected == bangla)
+    }
+
+    /// A mark anywhere but first is ordinary Bangla.
+    @Test func aMarkAfterTheFirstLetterIsLeftAlone() {
+        #expect(session("du:kho", "দুঃখ").markedText == "দুঃখ")
+    }
+
+    @Test func emptiesWithTheBuffer() {
+        let session = session(":", "ঃ")
+        session.deleteBackward()
+        #expect(session.markedText.isEmpty)
+    }
+}
+
+/// What a commit may teach `LearnedWordStore`.
+struct LearnableCommitTests {
+    @Test(arguments: [
+        ("আমি", "ami"),
+        ("মানুস", "manus"),
+        ("স্কুল", "school"),
+    ])
+    func aBanglaWordIsLearnable(committed: String, roman: String) {
+        #expect(CompositionSession.isLearnable(committed, typedRoman: roman))
+    }
+
+    @Test(arguments: [
+        ("😄", ":D"),     // an emoji picked for an emoticon with a letter in it
+        ("😆", "xD"),
+        ("😃", ":)"),
+        (":D", ":D"),     // the literal committed as itself
+        ("school", "school"),
+        ("ঃড", ":D"),     // begins with a combining mark, which no Bangla word does
+        ("ং", "ng"),
+        ("ঃ)", ":)"),     // a token with no letter
+        (",", ","),
+        ("২০১১", "2011"),
+    ])
+    func nothingElseIs(committed: String, roman: String) {
+        #expect(!CompositionSession.isLearnable(committed, typedRoman: roman))
+    }
 }

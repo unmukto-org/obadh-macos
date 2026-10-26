@@ -192,22 +192,26 @@ final class ObadhInputController: IMKInputController {
             CandidateWindowController.shared.endComposition(owner: self)
             return
         }
-        guard session.isWordLike else {
-            // No lexicon search for a token with no letters in it. The session has
-            // already put the Roman literal beside the baseline where the engine
-            // changed it (2011 beside ২০১১), so show that now rather than waiting on
-            // a fetch that is not coming.
+        guard session.isWordLike || ObadhPreferences.candidateBarEnabled else {
+            // With the bar off there is no fetch for a token with no letters in it.
+            // The session has already put the Roman literal beside the baseline
+            // where the engine changed it (2011 beside ২০১১), so show that now
+            // rather than waiting on a fetch that is not coming.
             presentCandidates(client)
             return
         }
+        // With the bar on, letterless tokens are fetched like words, because that
+        // is where an emoticon's emoji comes from (`:)` gives 😃). The literal is
+        // kept through the merge, so it still arrives, in the fetch's single update.
         requestCandidates()
     }
 
     private func updateMarkedText(_ client: IMKTextInput) {
-        // The marked text always shows the deterministic word, never the selected
+        // The marked text shows the deterministic word, never the selected
         // candidate: the inline preview is what the engine produces, and the bar is
-        // where the alternatives live.
-        let bangla = session.baseline
+        // where the alternatives live. (Or the Roman, when the word would begin with
+        // a combining mark; see `markedText`.)
+        let bangla = session.markedText
         guard !bangla.isEmpty else {
             client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
             return
@@ -238,12 +242,12 @@ final class ObadhInputController: IMKInputController {
         // What they typed in Roman, so committing it as itself (the English behind a
         // promoted loanword, or a literal like 2011) is not mistaken for a Bangla
         // word worth learning.
-        let typedRoman = session.roman
         // Captured before the commit clears it. Punctuation and bare digits are not
         // words and must not enter the learned store: measured, committing a comma
         // three times put "," in it and pushed it over the protection threshold,
-        // which then shows up in the Learned words count in Settings.
-        let wasWordLike = session.isWordLike
+        // which then shows up in the Learned words count in Settings. Nor must an
+        // emoji picked for an emoticon. `isLearnable` holds all three rules.
+        let typedRoman = session.roman
         guard let committed = session.takeCommit() else {
             if !trailing.isEmpty { client.insertText(trailing, replacementRange: notFound) }
             return
@@ -255,7 +259,7 @@ final class ObadhInputController: IMKInputController {
         // back over one that was offered is the strong signal: it is the user saying
         // "no, I meant this". There is no after-the-fact undo to carry that signal
         // instead, so the arrow keys are where word protection is earned.
-        if wasWordLike, committed != typedRoman {
+        if CompositionSession.isLearnable(committed, typedRoman: typedRoman) {
             learn(committed, keep: wasArmed && committed == typed)
         }
         CandidateWindowController.shared.endComposition(owner: self)
@@ -331,11 +335,14 @@ final class ObadhInputController: IMKInputController {
     private func requestCandidates() {
         // Turned off in Settings, so skip the lexicon search entirely rather than
         // fetching candidates for a bar that will not be shown.
-        guard ObadhPreferences.candidateBarEnabled, session.isWordLike else { return }
+        guard ObadhPreferences.candidateBarEnabled else { return }
         let roman = session.roman
         let generation = session.generation
         let limit = session.fetchLimit
         let baseline = session.baseline
+        // Every correction channel needs a letter, so a token without one costs a
+        // single compose: the emoticon lookup, which the engine answers first.
+        let isWordLike = session.isWordLike
         // The typo gate is behind the Settings toggle; loanword promotion is not, so
         // the corrections themselves are fetched whenever the bar is on.
         let allowsTypoCorrection = ObadhPreferences.autoInsertActive
@@ -347,8 +354,8 @@ final class ObadhInputController: IMKInputController {
         Self.candidateQueue.async {
             let fetched = engine.compositionSuggestions(for: roman, limit: limit)
             // Two further FST traversals, off the keystroke path.
-            let baselineFrequency = baseline.isEmpty ? 0 : engine.wordFrequency(baseline)
-            let corrections = engine.detailedCorrections(for: roman, limit: limit)
+            let baselineFrequency = isWordLike && !baseline.isEmpty ? engine.wordFrequency(baseline) : 0
+            let corrections = isWordLike ? engine.detailedCorrections(for: roman, limit: limit) : []
             DispatchQueue.main.async {
                 controller.mergeCandidates(
                     fetched,
