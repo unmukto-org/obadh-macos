@@ -57,8 +57,8 @@ final class UpdaterApp: NSObject, NSApplicationDelegate, UNUserNotificationCente
             try? await Task.sleep(for: .seconds(180))
             if !Task.isCancelled { self.quitIfIdle() }
         }
-        if let release = await UpdateModel.backgroundCheck() {
-            await Notifier.announce(release)
+        if let release = await UpdateModel.backgroundCheck(), await Notifier.announce(release) {
+            UpdateDefaults.shared().notifiedVersion = release.version
         }
         deadline.cancel()
         quitIfIdle()
@@ -73,7 +73,10 @@ final class UpdaterApp: NSObject, NSApplicationDelegate, UNUserNotificationCente
 
     func showWindow() {
         let window = self.window ?? makeWindow()
-        if !window.isVisible {
+        // A fresh window checks; one already showing, or a check or install already
+        // running (a notification clicked while launching, the menu used twice),
+        // is brought forward as it is.
+        if !window.isVisible, !model.isBusy {
             model.check()
         }
         // Deferred a pass: activating in the same pass as a launch or a policy
@@ -125,16 +128,37 @@ final class UpdaterApp: NSObject, NSApplicationDelegate, UNUserNotificationCente
 
 /// The one notification the updater posts: a release is ready.
 enum Notifier {
-    static func announce(_ release: Release) async {
+    /// Posts it. True only if it was posted: permission granted and the request
+    /// accepted.
+    static func announce(_ release: Release) async -> Bool {
         let center = UNUserNotificationCenter.current()
         // Asked the first time there is something worth saying, not at install:
         // a prompt about notifications with nothing to notify is noise. Declined,
         // the update is still offered in Obadh's menu and in Settings.
-        guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+        guard (try? await center.requestAuthorization(options: [.alert])) == true else {
+            updateLog.notice("notification: not permitted")
+            return false
+        }
+        // One at a time: a newer release replaces the announcement of an older one.
+        center.removeAllDeliveredNotifications()
         let content = UNMutableNotificationContent()
         content.title = "Obadh \(release.version) is available"
         content.body = "Click to update."
         let request = UNNotificationRequest(identifier: "update-\(release.version)", content: content, trigger: nil)
-        try? await center.add(request)
+        do {
+            try await center.add(request)
+            updateLog.notice("notification: posted for \(release.version.description, privacy: .public)")
+            return true
+        } catch {
+            updateLog.error("notification: not posted: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Takes back any announcement: nothing is waiting any more.
+    static func withdrawAll() async {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
     }
 }

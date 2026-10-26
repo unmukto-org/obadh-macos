@@ -34,7 +34,11 @@ final class UpdateModel {
     }
 
     private(set) var phase: Phase = .checking
+    /// Whether a check or an install is under way. Showing the window again while
+    /// one is, from the menu or a notification, must not start another.
+    private(set) var isBusy = false
     private var job: Task<Void, Never>?
+    private var jobID = 0
     private let defaults = UpdateDefaults.shared()
 
     /// The release page to send people to when something fails, or the list of
@@ -75,7 +79,10 @@ final class UpdateModel {
     // MARK: - Background check
 
     /// The scheduled check: no window, at most a notification. Returns the release
-    /// to announce, if there is one this updater has not announced before.
+    /// to announce, if there is one this updater has not announced before. It is
+    /// recorded as announced only once the notification is actually posted (see
+    /// `UpdaterApp`), so a notification that could not be shown, because the user
+    /// had not yet answered macOS's prompt, is tried again on the next check.
     static func backgroundCheck() async -> Release? {
         let defaults = UpdateDefaults.shared()
         guard let installed = ReleaseIdentity.installedVersion else { return nil }
@@ -98,11 +105,11 @@ final class UpdateModel {
         updateLog.notice("scheduled check: latest \(release.version.description, privacy: .public), installed \(installed.description, privacy: .public)")
         guard release.version > installed else {
             defaults.availableVersion = nil
+            await Notifier.withdrawAll()
             return nil
         }
         defaults.availableVersion = release.version
         guard defaults.notifiedVersion != release.version else { return nil }
-        defaults.notifiedVersion = release.version
         return release
     }
 
@@ -110,7 +117,13 @@ final class UpdateModel {
 
     private func run(_ work: @escaping @MainActor () async -> Void) {
         job?.cancel()
-        job = Task { await work() }
+        jobID += 1
+        let id = jobID
+        isBusy = true
+        job = Task {
+            await work()
+            if self.jobID == id { self.isBusy = false }
+        }
     }
 
     private func performCheck() async {
@@ -141,6 +154,7 @@ final class UpdateModel {
         } else {
             defaults.availableVersion = nil
             phase = .upToDate(installed)
+            await Notifier.withdrawAll()
         }
     }
 
@@ -220,6 +234,9 @@ final class UpdateModel {
         updateLog.notice("install: \(release.version.description, privacy: .public) installed")
         defaults.availableVersion = nil
         defaults.checkedAt = Date()
+        // "Obadh … is available" is no longer true; leave nothing in Notification
+        // Center that would open the updater for nothing.
+        await Notifier.withdrawAll()
         phase = .finished(release, isOn: await InputSourceCheck.isOn())
     }
 
