@@ -743,3 +743,26 @@ struct AdministratorQuotingTests {
         #expect(result.stringValue == text)
     }
 }
+
+// MARK: - Starting an install
+
+struct InstallStartTests {
+    let release = ReleaseVersion("1.2")!
+
+    @Test func downloadsWhenNothingOrSomethingOlderIsInstalled() {
+        #expect(InstallStart.decide(release: release, installed: nil, installedIsTrusted: { true }) == .download)
+        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.1"), installedIsTrusted: { true }) == .download)
+    }
+
+    @Test func aNewerInstallIsUpToDate() {
+        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.3"), installedIsTrusted: { false })
+            == .newerInstalled(ReleaseVersion("1.3")!))
+    }
+
+    /// The same version on disk counts as installed only if its code verifies. A
+    /// matching Info.plist over damaged code is what an interrupted install leaves.
+    @Test func theSameVersionCountsOnlyIfItVerifies() {
+        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.2"), installedIsTrusted: { true }) == .alreadyInstalled)
+        #expect(InstallStart.decide(release: release, installed: ReleaseVersion("1.2.0"), installedIsTrusted: { false }) == .damaged)
+    }
+}

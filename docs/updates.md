@@ -107,11 +107,22 @@ and put an older release over a newer one between one's check and its install.
 The installer and its uninstall take the same lock, with `lockf -k` (the file is
 never unlinked, so every waiter locks the same inode).
 
+The lock is waited for at most twenty minutes, longer than any install can take,
+since every step of every install is time-limited.
+
 If `installer` reports a failure after writing the payload (a script failing), what
 is on disk decides: when the release is in place and passes the signature
 requirement, the update happened and is finished as one, new input method and all
-(`installedWithWarnings`). Try Again checks the installed version before downloading
-anything, so it never offers to install what is already there.
+(`installedWithWarnings`). If `installer` does not finish within fifteen minutes it
+is stopped and the result is reported as unknown (`installerTimedOut`): PackageKit
+may still be changing files, so nothing is retried or started automatically, and the
+window offers the manual reinstall.
+
+Try Again checks what is installed before downloading (`InstallStart`): this version
+already in place counts only if its code passes the signature requirement; if it
+does not, the window says Obadh needs reinstalling and offers the download. A check
+that finds the newest release installed but failing that requirement says the same,
+never "up to date".
 
 ### The installer's root step
 
@@ -127,8 +138,18 @@ size, and verifies that copy with the same checks as `PackageVerifier`: the
 `pkgutil` chain and team, notarization, Gatekeeper's verdict, and the package
 identity from `PackageInfo`. Instead of "newer than installed" it requires exactly
 the installer's own version, since the installer is also how someone reinstalls or
-goes back a version on purpose. A development installer carries an unsigned
-package; the identity checks still apply to it.
+goes back a version on purpose. Every tool it runs is time-limited, stopped with
+TERM and then KILL, by a watchdog that can only signal while its own call is still
+running. If `installer` fails after writing the payload, the script checks the
+installed bundle with `codesign` against the same requirement before calling it
+installed.
+
+Whether the package must be signed is decided when the installer is built, never at
+run time: a released installer always requires it. Only `scripts/package.sh
+--local` builds an installer that accepts the unsigned package it carries, by
+compiling with `OBADH_DEVELOPMENT_INSTALLER`; the identity checks still apply then.
+An earlier version decided it by running `codesign` on the installer's own bundle,
+which anyone able to replace those files while it ran could have turned off.
 
 ### The network
 

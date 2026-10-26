@@ -79,9 +79,22 @@ enum SystemInstall {
         guard let version = bundledVersion?.description else {
             throw Failure.failed("This copy of the installer has no version.")
         }
-        try runPrivileged(PrivilegedInstallScript.command(
-            package: package.path, version: version, requireSignature: isReleaseBuild
-        ))
+        do throws(Administrator.Failure) {
+            try Administrator.run(PrivilegedInstallScript.command(package: package.path, version: version))
+        } catch {
+            switch error {
+            case .cancelled:
+                throw Failure.cancelled
+            case .failed(let status, let message):
+                if status.map(Int32.init) == PrivilegedInstallScript.Status.installedWithWarnings.rawValue {
+                    // Installed and verified on disk; a late step complained. The
+                    // install happened, and setup carries on as after any install.
+                    InputSourceInstaller.log.notice("install: installed with warnings: \(message, privacy: .public)")
+                    return
+                }
+                throw Failure.failed(message)
+            }
+        }
     }
 
     /// Remove the input method for everyone on this Mac. Settings and learned words
@@ -115,32 +128,25 @@ enum SystemInstall {
     /// a package that would be refused is refused without one. This is not what keeps
     /// anything unsigned from being installed: the root script verifies its own copy.
     ///
-    /// A development build carries an unsigned package, and is allowed to install it
-    /// only because it is itself not a released build: a released installer is signed
-    /// with the Developer ID certificate, and requires a package signed with it too.
+    /// A development installer carries an unsigned package. Whether it may is fixed
+    /// when it is built (`PrivilegedInstallScript.requiresSignature`), never decided
+    /// from this app's files on disk, which could be swapped while it runs.
     private static func packageToInstall() throws -> URL {
         let package = bundledPackageURL
         guard FileManager.default.fileExists(atPath: package.path) else {
             throw Failure.failed("The installer package is missing from this copy of the app.")
         }
         if packageIsSignedByUs(package) { return package }
-        guard !isReleaseBuild else {
+        guard !PrivilegedInstallScript.requiresSignature else {
             throw Failure.failed("The installer package is not signed by \(teamIdentifier).")
         }
-        InputSourceInstaller.log.notice("install: unsigned package in a development build")
+        InputSourceInstaller.log.notice("install: unsigned package in a development installer")
         return package
     }
 
     private static func packageIsSignedByUs(_ package: URL) -> Bool {
         let output = run("/usr/sbin/pkgutil", ["--check-signature", package.path])
         return output.contains("Developer ID Installer: ") && output.contains("(\(teamIdentifier))")
-    }
-
-    /// Whether this installer is the released build, which is the one signed with the
-    /// Developer ID Application certificate.
-    private static var isReleaseBuild: Bool {
-        run("/usr/bin/codesign", ["-dvv", Bundle.main.bundleURL.path])
-            .contains("Authority=Developer ID Application: ")
     }
 
     private static let teamIdentifier = ReleaseIdentity.teamIdentifier

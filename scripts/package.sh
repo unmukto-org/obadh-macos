@@ -101,8 +101,12 @@ build_package() {
 
 if [ "$LOCAL" -eq 1 ]; then
   echo "==> LOCAL build: development signature, unsigned package, not notarized"
+  # The only build whose installer accepts an unsigned package. It is decided at
+  # compile time, never by the installer inspecting its own files at run time; the
+  # release build below never sets it.
   xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
-    -destination "generic/platform=macOS" -derivedDataPath build/dd build | tail -1
+    -destination "generic/platform=macOS" -derivedDataPath build/dd build \
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS=OBADH_DEVELOPMENT_INSTALLER | tail -1
   cp -R "build/dd/Build/Products/Release/Install Obadh.app" "$APP"
   cp -R "build/dd/Build/Products/Release/Obadh.app" "$INPUT_METHOD"
   # An earlier build embedded the input method here; Xcode leaves what it no longer
@@ -137,8 +141,11 @@ else
   echo "Signing as: $IDENTITY"
 
   echo "==> building…"
+  # Explicitly empty: a release installer must require a signed package, and a
+  # condition left in the environment must not change that.
   xcodebuild -project Obadh.xcodeproj -scheme Obadh -configuration Release \
-    -destination "generic/platform=macOS" -derivedDataPath build/dd build CODE_SIGNING_ALLOWED=NO | tail -1
+    -destination "generic/platform=macOS" -derivedDataPath build/dd build CODE_SIGNING_ALLOWED=NO \
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS= | tail -1
   cp -R "build/dd/Build/Products/Release/Install Obadh.app" "$APP"
   cp -R "build/dd/Build/Products/Release/Obadh.app" "$INPUT_METHOD"
   rm -rf "$APP/Contents/Helpers"

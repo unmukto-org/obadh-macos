@@ -25,7 +25,14 @@ final class UpdateModel {
     }
 
     struct Problem: Equatable {
-        enum Kind: Equatable { case check, download, verification, install, notInstalled }
+        enum Kind: Equatable {
+            case check, download, verification, install, notInstalled
+            /// `installer` was stopped after its time limit. What is installed is
+            /// unknown, so nothing is retried or started automatically.
+            case installTimedOut
+            /// This version is installed but its code does not verify.
+            case damaged
+        }
         let kind: Kind
         /// What the window says, in plain words.
         let message: String
@@ -155,6 +162,10 @@ final class UpdateModel {
         if release.version > installed {
             defaults.availableVersion = release.version
             phase = .available(release, installed: installed)
+        } else if release.version == installed, RootInstall.signatureProblem(at: ReleaseIdentity.inputMethodPath) != nil {
+            // The newest release is what is installed, but the copy does not verify:
+            // not "up to date", and not something to reinstall automatically.
+            fail(.damaged, Self.damagedMessage, "Version \(installed) is installed but does not pass its signature check.", release)
         } else {
             defaults.availableVersion = nil
             phase = .upToDate(installed)
@@ -163,13 +174,26 @@ final class UpdateModel {
     }
 
     private func performInstall(_ release: Release) async {
-        // Already installed: an earlier attempt can have installed it and then
-        // reported a failure. Downloading again would only be refused as not newer.
-        if let installed = ReleaseIdentity.installedVersion, !(release.version > installed) {
+        // An earlier attempt can have installed this version and then reported a
+        // failure. Its version number alone is no evidence it is intact.
+        switch InstallStart.decide(
+            release: release.version,
+            installed: ReleaseIdentity.installedVersion,
+            installedIsTrusted: { RootInstall.signatureProblem(at: ReleaseIdentity.inputMethodPath) == nil }
+        ) {
+        case .download:
+            break
+        case .newerInstalled(let installed):
             defaults.availableVersion = nil
             await Notifier.withdrawAll()
             phase = .upToDate(installed)
             return
+        case .alreadyInstalled:
+            // Nothing to replace: whatever input method is running is this version's.
+            await completeInstall(release, replacing: [])
+            return
+        case .damaged:
+            return fail(.damaged, Self.damagedMessage, "Version \(release.version) is installed but does not pass its signature check.", release)
         }
         let work: URL
         do {
@@ -239,6 +263,11 @@ final class UpdateModel {
                     await completeInstall(release, replacing: previous)
                     return
                 }
+                if outcome == .installerTimedOut {
+                    return fail(.installTimedOut,
+                                "The update didn't finish in time, so Obadh may be partly installed. Download Obadh from GitHub and run Install Obadh to make sure it is complete.",
+                                message.trimmingCharacters(in: .whitespacesAndNewlines), release)
+                }
                 let rejected = outcome == .rejected
                 fail(
                     rejected ? .verification : .install,
@@ -282,6 +311,8 @@ final class UpdateModel {
         updateLog.error("\(String(describing: kind), privacy: .public) failed for \(release?.version.description ?? "-", privacy: .public): \(detail, privacy: .public)")
         phase = .failed(Problem(kind: kind, message: message, detail: detail, release: release))
     }
+
+    static let damagedMessage = "The installed copy of Obadh is incomplete or damaged. Download Obadh from GitHub and run Install Obadh to repair it."
 
     private static func message(for error: FeedError) -> String {
         switch error {

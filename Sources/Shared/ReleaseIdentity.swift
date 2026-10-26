@@ -35,6 +35,19 @@ enum ReleaseIdentity {
     /// each other.
     static let installLockPath = "/private/var/root/org.unmukto.obadh.install.lock"
 
+    /// What an installed input method must satisfy to be trusted: Apple-anchored, our
+    /// bundle identifier, a Developer ID Application certificate of this team issued
+    /// under Apple's Developer ID authority, and notarized. In the code requirement
+    /// language, so the Security framework and `codesign -R` check the same thing.
+    static let installedRequirement = """
+        anchor apple generic \
+        and identifier "\(inputMethodBundleIdentifier)" \
+        and certificate leaf[subject.OU] = "\(teamIdentifier)" \
+        and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+        and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
+        and notarized
+        """
+
     /// Releases are GitHub Releases on this repository. There is no other server.
     static let repository = "unmukto-org/obadh-macos"
 

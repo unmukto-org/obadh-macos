@@ -113,6 +113,8 @@ struct UpdateView: View {
         case .verification: "The update wasn't installed"
         case .install: "Couldn't install the update"
         case .notInstalled: "Obadh isn't installed"
+        case .installTimedOut: "The update didn't finish"
+        case .damaged: "Obadh needs to be reinstalled"
         }
     }
 
@@ -141,6 +143,11 @@ struct UpdateView: View {
 
             case .failed(let problem) where problem.kind == .notInstalled:
                 primaryButton("Download Obadh") { open(model.fallbackURL) }
+                secondaryButtons(("Close", onClose))
+            case .failed(let problem) where problem.kind == .installTimedOut || problem.kind == .damaged:
+                // No Try Again: what is installed is unknown or untrusted, and the
+                // installer is what repairs it, whatever state it is in.
+                primaryButton("Download from GitHub") { open(model.fallbackURL) }
                 secondaryButtons(("Close", onClose))
             case .failed:
                 primaryButton("Try Again") { model.retry() }

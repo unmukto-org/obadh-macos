@@ -115,9 +115,42 @@ struct InstallerScriptTests {
     }
 
     @Test func theWholeScriptIsValidShell() {
-        let command = PrivilegedInstallScript.command(package: "/tmp/a b/'c'.pkg", version: "1.1", requireSignature: true)
+        let command = PrivilegedInstallScript.command(package: "/tmp/a b/'c'.pkg", version: "1.1")
         let check = Tool.run("/bin/sh", ["-n", "-c", command], timeout: 10)
         #expect(check.status == 0, "\(check.output)")
+    }
+
+    /// A build without OBADH_DEVELOPMENT_INSTALLER, which every distributed one is,
+    /// always requires a signed package: the flag is compiled in, and the command
+    /// the installer runs as root says so.
+    @Test func aDistributedBuildAlwaysRequiresASignature() {
+        #expect(PrivilegedInstallScript.requiresSignature)
+        #expect(PrivilegedInstallScript.command(package: "/x.pkg", version: "1.1").hasSuffix(" 1"))
+    }
+
+    /// Runs `bounded` from the root script.
+    private func bounded(_ command: String) -> (Tool.Result, TimeInterval) {
+        let work = try! FileSafety.makePrivateDirectory(prefix: "org.unmukto.obadh.tests")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let started = Date()
+        let result = Tool.run("/bin/sh", ["-c", PrivilegedInstallScript.functions + "BOUNDED_DIR=\"$1\"; " + command, "sh", work.path], timeout: 30)
+        let leftover = (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []
+        #expect(leftover.isEmpty, "flags left behind: \(leftover)")
+        return (result, Date().timeIntervalSince(started))
+    }
+
+    @Test func boundedStopsACommandThatRunsTooLong() {
+        let (result, elapsed) = bounded("bounded 1 /bin/sleep 20; echo \"status $?\"")
+        #expect(result.output.contains("status 124"), "\(result.output)")
+        #expect(elapsed < 10)
+    }
+
+    @Test func boundedPassesStatusAndOutputThroughAndReturnsAtOnce() {
+        let (result, elapsed) = bounded(#"out=$(bounded 20 /bin/echo hi); echo "[$out]"; bounded 20 /bin/sh -c 'exit 3'; echo "status $?""#)
+        #expect(result.output.contains("[hi]"))
+        #expect(result.output.contains("status 3"))
+        // The watchdog holds none of the output: $(...) does not wait out its timer.
+        #expect(elapsed < 5)
     }
 
     /// The installer's script locks with lockf(1) and Obadh Updater's root step with

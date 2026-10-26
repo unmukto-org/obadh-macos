@@ -38,21 +38,13 @@ enum RootInstall {
         /// written. The update has happened, and is treated as having happened.
         case installedWithWarnings = 71
         case lockUnavailable = 72
+        /// `installer` did not finish in time and was stopped. What is installed is
+        /// unknown, since PackageKit may still be changing files, so this is never
+        /// reconciled into "installed".
+        case installerTimedOut = 73
     }
 
     static let argument = "--install-package"
-
-    /// What the installed input method must satisfy afterwards: Apple-anchored,
-    /// our bundle identifier, a Developer ID Application certificate of this team
-    /// issued under Apple's Developer ID authority, and notarized.
-    static let installedRequirement = """
-        anchor apple generic \
-        and identifier "\(ReleaseIdentity.inputMethodBundleIdentifier)" \
-        and certificate leaf[subject.OU] = "\(ReleaseIdentity.teamIdentifier)" \
-        and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
-        and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
-        and notarized
-        """
 
     /// The command the updater runs as root, quoted for `/bin/sh`.
     static func command(package: URL, version: ReleaseVersion) -> String {
@@ -117,7 +109,10 @@ enum RootInstall {
         }
 
         let result = Tool.run("/usr/sbin/installer", ["-pkg", package.path, "-target", "/"], timeout: 15 * 60)
-        guard result.status == 0, !result.timedOut else {
+        if result.timedOut {
+            return (.installerTimedOut, "The installer did not finish in time. Obadh may be partly installed.")
+        }
+        guard result.status == 0 else {
             let tail = result.output.split(separator: "\n").suffix(3).joined(separator: " ")
             // A script can fail after the payload is written. What is on disk then
             // decides: the verified release in place is an update that happened.
@@ -136,9 +131,14 @@ enum RootInstall {
         return (.installed, "Obadh \(version) is installed.")
     }
 
-    /// Takes the machine-wide install lock, blocking while another install holds
-    /// it. The descriptor is deliberately never closed: the lock lasts as long as
-    /// this process, and exiting releases it.
+    /// How long to wait for another install to finish. Longer than any install can
+    /// take: the installer's script bounds each of its steps, `installer` itself at
+    /// fifteen minutes.
+    static let lockWait: Duration = .seconds(20 * 60)
+
+    /// Takes the machine-wide install lock, waiting while another install holds it,
+    /// but not past `lockWait`. The descriptor is deliberately never closed: the
+    /// lock lasts as long as this process, and exiting releases it.
     private static func takeInstallLock() -> Bool {
         let path = ReleaseIdentity.installLockPath
         let descriptor = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -147,16 +147,23 @@ enum RootInstall {
         guard fstat(descriptor, &info) == 0,
               (info.st_mode & S_IFMT) == S_IFREG,
               info.st_uid == 0,
-              FileSafety.isRootControlled(path),
-              flock(descriptor, LOCK_EX) == 0
+              FileSafety.isRootControlled(path)
         else {
             close(descriptor)
             return false
         }
+        let deadline = ContinuousClock.now + lockWait
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK, ContinuousClock.now < deadline else {
+                close(descriptor)
+                return false
+            }
+            usleep(200_000)
+        }
         return true
     }
 
-    /// Nil when the bundle at `path` satisfies `installedRequirement`, with every
+    /// Nil when the bundle at `path` satisfies `ReleaseIdentity.installedRequirement`, with every
     /// nested piece of code checked too; otherwise why not.
     static func signatureProblem(at path: String) -> String? {
         var code: SecStaticCode?
@@ -164,7 +171,7 @@ enum RootInstall {
             return "it is not code."
         }
         var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(installedRequirement as CFString, [], &requirement) == errSecSuccess,
+        guard SecRequirementCreateWithString(ReleaseIdentity.installedRequirement as CFString, [], &requirement) == errSecSuccess,
               let requirement
         else {
             return "the requirement does not compile."
