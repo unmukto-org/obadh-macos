@@ -26,9 +26,21 @@ enum FileSafety {
     /// believing a setting at `path` was put there by an administrator. If any
     /// directory on the way were writable by a user, that user could swap what is
     /// below it.
+    ///
+    /// The path is checked exactly as given, and must already be canonical: absolute,
+    /// with no `.`, `..` or empty component. It is never normalized, because
+    /// `standardizingPath` drops a leading `/private` whenever the shorter path
+    /// exists, which turns `/private/var/folders/…` (where root's temporary directory
+    /// is) into `/var/folders/…`, through the `/var` link, and so refuses a path that
+    /// is root's alone. Measured: every update failed that way until this was found
+    /// by installing one.
     static func isRootControlled(_ path: String) -> Bool {
         guard path.hasPrefix("/") else { return false }
-        var current = (path as NSString).standardizingPath
+        if path != "/" {
+            let components = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+            guard !components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return false }
+        }
+        var current = path
         while true {
             var info = stat()
             guard lstat(current, &info) == 0 else { return false }

@@ -580,6 +580,40 @@ struct FileSafetyTests {
     @Test func systemPathsAreRootControlled() {
         #expect(FileSafety.isRootControlled("/usr/bin/true"))
         #expect(FileSafety.isRootControlled("/Library/Preferences"))
+        #expect(FileSafety.isRootControlled("/"))
+    }
+
+    /// Root's temporary directory is under `/private/var/folders`. A check that
+    /// normalized the path saw `/var`, a link, and refused it, which made every
+    /// update fail: found only by installing one as root.
+    @Test func pathsUnderPrivateAreCheckedAsGiven() {
+        #expect(FileSafety.isRootControlled("/private/var/folders"))
+        #expect(FileSafety.isRootControlled("/private/var/root"))
+        #expect(!FileSafety.isRootControlled("/var/folders"))
+    }
+
+    /// Only canonical paths: anything that would need normalizing is refused, so
+    /// the path checked is always the path used.
+    @Test(arguments: ["/usr/bin/../bin/true", "/usr/./bin/true", "/usr//bin/true", "/usr/bin/", "/Library/Preferences/."])
+    func nonCanonicalPathsAreRefused(path: String) {
+        #expect(!FileSafety.isRootControlled(path))
+    }
+
+    /// What the root step will use for its work directory, resolved the same way it
+    /// resolves it, must pass the check that root makes of it. Run as this user, so
+    /// this is the user's own temporary directory, which must not pass.
+    @Test func theResolvedTemporaryDirectoryIsCheckedAsTheRootStepSeesIt() throws {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        #expect(confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0)
+        let resolved = try #require(realpath(buffer, nil))
+        defer { free(resolved) }
+        let path = String(cString: resolved)
+        #expect(path.hasPrefix("/private/var/folders/"))
+        // Every directory above this user's own folder is root's alone: only the
+        // last two levels, which belong to the user, may fail.
+        let rootPart = (path as NSString).deletingLastPathComponent.split(separator: "/").dropLast().joined(separator: "/")
+        #expect(FileSafety.isRootControlled("/" + rootPart))
+        #expect(!FileSafety.isRootControlled(path))
     }
 
     @Test func userPathsAreNot() throws {
