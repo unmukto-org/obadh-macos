@@ -147,6 +147,7 @@ targets:
       - path: Sources/Updater/UpdateNetwork.swift
       - path: Sources/Updater/RootInstall.swift
       - path: Sources/Updater/UpdateLog.swift
+      - path: Sources/Installer/PrivilegedInstallScript.swift
       # The shipped artifacts, folder ref so the ObadhModels/... subpaths resolve
       # the way they do in the app.
       - path: Resources/ObadhModels

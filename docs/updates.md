@@ -100,6 +100,36 @@ administrator prompt by the updater's fixed installed path
 Each outcome has its own exit status (`RootInstall.Outcome`) and one line on
 standard error, which the prompt hands back to the window.
 
+The whole of it runs under a machine-wide install lock,
+`/private/var/root/org.unmukto.obadh.install.lock`, from reading the installed
+version until the installed bundle is checked, so two installs can never overlap
+and put an older release over a newer one between one's check and its install.
+The installer and its uninstall take the same lock, with `lockf -k` (the file is
+never unlinked, so every waiter locks the same inode).
+
+If `installer` reports a failure after writing the payload (a script failing), what
+is on disk decides: when the release is in place and passes the signature
+requirement, the update happened and is finished as one, new input method and all
+(`installedWithWarnings`). Try Again checks the installed version before downloading
+anything, so it never offers to install what is already there.
+
+### The installer's root step
+
+The installer on the disk image installs the package it carries, and checks it as
+the user before asking for a password, but only to fail early: it may be running
+from a folder its user can write to, and the package could be replaced while the
+prompt is up. The root side is `PrivilegedInstallScript`, a shell script of system
+tools only (running a user-writable binary as root would be the same hole), under a
+fixed environment and the install lock. It copies the package into a fresh
+directory in root's home with `cp -RP`, which takes a link or a FIFO in as itself
+rather than following or reading it, refuses anything but a regular file of a sane
+size, and verifies that copy with the same checks as `PackageVerifier`: the
+`pkgutil` chain and team, notarization, Gatekeeper's verdict, and the package
+identity from `PackageInfo`. Instead of "newer than installed" it requires exactly
+the installer's own version, since the installer is also how someone reinstalls or
+goes back a version on purpose. A development installer carries an unsigned
+package; the identity checks still apply to it.
+
 ### The network
 
 One request a day to
@@ -125,6 +155,8 @@ signature.
 | A compromised GitHub account or repository | It can publish anything, but not a package signed by this team's Developer ID Installer key and notarized. |
 | A signed old release served as the latest | Not newer than what is installed: refused. |
 | Malware running as the user, swapping the download | Root copies it into a directory only root can enter, then verifies and installs that copy. |
+| Malware running as the user, swapping the installer's package while the password prompt is up | The installer's root script verifies its own copy, not the file it was pointed at. |
+| Two installs at once, one of them older | The install lock: each checks and installs while the other waits. |
 | Malware running as the user, editing the updater | It lives in `/Library/Input Methods`, which only root can change, and the root step refuses to run from anywhere else. |
 | Malware running as the user, editing the update state | It can only change what is offered. Installing still requires everything above, and the user's password. |
 | A theft of the Developer ID private key | Not defended against here. The key exists only on the release Mac. |
@@ -135,7 +167,9 @@ An update replaces an input method that every app may be connected to, and macOS
 is unforgiving about how that happens. Three things, each measured on macOS 26:
 
 1. **A signal death counts as a crash.** The package's preinstall script stops the
-   input method with SIGTERM, and macOS's input method agent records a process
+   input method with SIGTERM and waits, up to ten seconds, for it to exit, failing
+   the install before anything is replaced if it does not (there is deliberately no
+   SIGKILL fallback), and macOS's input method agent records a process
    killed by a signal (`exitStatus (15)`) as a crash. After a few within a minute or
    two it logs that the input method "died too many times recently" and bars it
    from launching for every app already running; those apps type Latin until each

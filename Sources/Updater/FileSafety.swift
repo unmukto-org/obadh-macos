@@ -99,7 +99,9 @@ enum FileSafety {
     /// so the file cannot be swapped between the check and the read. The copy is
     /// created exclusively, so nothing already there is written through.
     static func copyRegularFile(at source: URL, into directory: URL, named name: String, limit: Int64) throws(Failure) -> URL {
-        let input = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // O_NONBLOCK: opening a FIFO without a writer would otherwise block here,
+        // before fstat could refuse it. Reading a regular file is unaffected.
+        let input = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard input >= 0 else {
             throw errno == ELOOP ? .notARegularFile(source.path) : .io("Could not open \(source.path): \(String(cString: strerror(errno)))")
         }

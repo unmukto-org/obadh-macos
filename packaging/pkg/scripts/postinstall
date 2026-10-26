@@ -22,4 +22,9 @@ if [ -z "$CONSOLE_UID" ] || [ "$CONSOLE_UID" = "0" ]; then
     exit 0
 fi
 
-/bin/launchctl asuser "$CONSOLE_UID" "$DEST/Contents/MacOS/Obadh" --register
+# Not fatal: the bundle is in place and verified by now, and an update keeps the
+# registration it already had. Failing here would report a completed install as a
+# failed one. The installer and Obadh Updater register again as the user.
+/bin/launchctl asuser "$CONSOLE_UID" "$DEST/Contents/MacOS/Obadh" --register \
+    || echo "Registering the input method as root failed." >&2
+exit 0

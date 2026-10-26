@@ -8,7 +8,10 @@ import Security
 /// Started by the updater through the administrator prompt, by its fixed installed
 /// path, which only root can change. It trusts nothing the user's side did:
 ///
-/// 1. It runs only as root, and only as the copy inside the installed input method.
+/// 1. It runs only as root, and only as the copy inside the installed input method,
+///    and holds the machine-wide install lock (`ReleaseIdentity.installLockPath`)
+///    until it is done, so no other install can change what is installed between
+///    its check and its install.
 /// 2. It copies the package into a directory of its own that only root can enter,
 ///    reading it once without following links. From then on nothing the user's
 ///    processes can touch is used, so the file cannot be swapped between being
@@ -30,6 +33,11 @@ enum RootInstall {
         case rejected = 68
         case installerFailed = 69
         case unexpectedResult = 70
+        /// The installer reported a failure, but the release is in place and
+        /// passes its signature check: a script failed after the payload was
+        /// written. The update has happened, and is treated as having happened.
+        case installedWithWarnings = 71
+        case lockUnavailable = 72
     }
 
     static let argument = "--install-package"
@@ -76,6 +84,10 @@ enum RootInstall {
         else {
             return (.untrustedLocation, "The install step runs only from \(ReleaseIdentity.updaterExecutablePath).")
         }
+        // Held until this process exits, which releases it.
+        guard takeInstallLock() else {
+            return (.lockUnavailable, "The install lock at \(ReleaseIdentity.installLockPath) could not be taken.")
+        }
 
         let work: URL
         let package: URL
@@ -107,6 +119,11 @@ enum RootInstall {
         let result = Tool.run("/usr/sbin/installer", ["-pkg", package.path, "-target", "/"], timeout: 15 * 60)
         guard result.status == 0, !result.timedOut else {
             let tail = result.output.split(separator: "\n").suffix(3).joined(separator: " ")
+            // A script can fail after the payload is written. What is on disk then
+            // decides: the verified release in place is an update that happened.
+            if ReleaseIdentity.installedVersion == version, signatureProblem(at: ReleaseIdentity.inputMethodPath) == nil {
+                return (.installedWithWarnings, "Obadh \(version) is installed, but the installer reported a problem: \(tail)")
+            }
             return (.installerFailed, "The installer failed: \(tail)")
         }
 
@@ -117,6 +134,26 @@ enum RootInstall {
             return (.unexpectedResult, "The installed input method fails its signature check: \(problem)")
         }
         return (.installed, "Obadh \(version) is installed.")
+    }
+
+    /// Takes the machine-wide install lock, blocking while another install holds
+    /// it. The descriptor is deliberately never closed: the lock lasts as long as
+    /// this process, and exiting releases it.
+    private static func takeInstallLock() -> Bool {
+        let path = ReleaseIdentity.installLockPath
+        let descriptor = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return false }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == 0,
+              FileSafety.isRootControlled(path),
+              flock(descriptor, LOCK_EX) == 0
+        else {
+            close(descriptor)
+            return false
+        }
+        return true
     }
 
     /// Nil when the bundle at `path` satisfies `installedRequirement`, with every

@@ -46,7 +46,7 @@ struct UpdateView: View {
         case .downloading: "downloading"
         case .verifying: "verifying"
         case .installing: "installing"
-        case .finished(_, let isOn): "finished-\(isOn)"
+        case .finished(_, let isOn, let isRunning): "finished-\(isOn)-\(isRunning)"
         case .failed: "failed"
         }
     }
@@ -90,10 +90,13 @@ struct UpdateView: View {
             page("arrow.triangle.2.circlepath", "Installing\nObadh \(release.version)…",
                  "Enter your password when macOS asks.")
 
-        case .finished(let release, isOn: true):
+        case .finished(let release, isOn: true, isRunning: true):
             page("checkmark.seal.fill", "Obadh is updated",
                  "Version \(release.version) is installed. Keep typing; there is nothing else to do.", tint: .green)
-        case .finished(let release, isOn: false):
+        case .finished(let release, isOn: true, isRunning: false):
+            page("checkmark.seal.fill", "Obadh is updated",
+                 "Version \(release.version) is installed. It starts the next time you type; if an app does not respond, switch to another app and back.", tint: .green)
+        case .finished(let release, isOn: false, _):
             page("keyboard", "Obadh is updated",
                  "Version \(release.version) is installed but not turned on. In Keyboard settings, add it under Bangla.")
 
@@ -128,9 +131,9 @@ struct UpdateView: View {
                 primaryButton("Update Now") { model.install(release) }
                 secondaryButtons(("Not Now", onClose), ("Release Notes", { open(release.pageURL) }))
 
-            case .finished(_, isOn: true):
+            case .finished(_, isOn: true, _):
                 primaryButton("Done", action: onClose)
-            case .finished(_, isOn: false):
+            case .finished(_, isOn: false, _):
                 primaryButton("Open Keyboard Settings") {
                     open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                 }

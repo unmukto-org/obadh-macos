@@ -18,7 +18,9 @@ final class UpdateModel {
         case downloading(Release, fraction: Double)
         case verifying(Release)
         case installing(Release)
-        case finished(Release, isOn: Bool)
+        /// `isRunning`: whether the new input method was started straight away. When
+        /// it was not, it starts on the next keystroke, which the window says.
+        case finished(Release, isOn: Bool, isRunning: Bool)
         case failed(Problem)
     }
 
@@ -46,7 +48,7 @@ final class UpdateModel {
     var fallbackURL: URL {
         switch phase {
         case .available(let release, _), .downloading(let release, _), .verifying(let release),
-             .installing(let release), .finished(let release, _):
+             .installing(let release), .finished(let release, _, _):
             release.pageURL
         case .failed(let problem):
             problem.release?.pageURL ?? Self.releasesPage
@@ -96,6 +98,7 @@ final class UpdateModel {
                 updateLog.notice("scheduled check: latest \(version.description, privacy: .public) has no package and is not newer than \(installed.description, privacy: .public)")
                 defaults.checkedAt = Date()
                 defaults.availableVersion = nil
+                await Notifier.withdrawAll()
             } else {
                 updateLog.notice("scheduled check failed: \(error.description, privacy: .public)")
             }
@@ -140,6 +143,7 @@ final class UpdateModel {
                 updateLog.notice("check: latest \(version.description, privacy: .public) has no package and is not newer than \(installed.description, privacy: .public)")
                 defaults.checkedAt = Date()
                 defaults.availableVersion = nil
+                await Notifier.withdrawAll()
                 phase = .upToDate(installed)
                 return
             }
@@ -159,6 +163,14 @@ final class UpdateModel {
     }
 
     private func performInstall(_ release: Release) async {
+        // Already installed: an earlier attempt can have installed it and then
+        // reported a failure. Downloading again would only be refused as not newer.
+        if let installed = ReleaseIdentity.installedVersion, !(release.version > installed) {
+            defaults.availableVersion = nil
+            await Notifier.withdrawAll()
+            phase = .upToDate(installed)
+            return
+        }
         let work: URL
         do {
             work = try FileSafety.makePrivateDirectory(prefix: "org.unmukto.obadh.update")
@@ -220,6 +232,13 @@ final class UpdateModel {
                 phase = .available(release, installed: ReleaseIdentity.installedVersion ?? release.version)
             case .failed(let status, let message):
                 let outcome = status.flatMap { RootInstall.Outcome(rawValue: Int32($0)) }
+                if outcome == .installedWithWarnings {
+                    // Installed and verified; a script complained afterwards. The
+                    // update happened, so finish it like one.
+                    updateLog.notice("install: \(release.version.description, privacy: .public) installed with warnings: \(message, privacy: .public)")
+                    await completeInstall(release, replacing: previous)
+                    return
+                }
                 let rejected = outcome == .rejected
                 fail(
                     rejected ? .verification : .install,
@@ -235,16 +254,23 @@ final class UpdateModel {
 
         // Done: the root step has already confirmed the version and the signature.
         updateLog.notice("install: \(release.version.description, privacy: .public) installed")
+        await completeInstall(release, replacing: previous)
+    }
+
+    /// After a verified install: start the new input method in place of the old,
+    /// and clear everything that said an update was waiting.
+    private func completeInstall(_ release: Release, replacing previous: Set<pid_t>) async {
+        var isRunning = !InputMethodHandover.runningProcesses().isEmpty
         if !previous.isEmpty {
-            let started = await InputMethodHandover.startInstalled(replacing: previous)
-            updateLog.notice("install: new input method \(started ? "started" : "not started", privacy: .public)")
+            isRunning = await InputMethodHandover.startInstalled(replacing: previous)
+            updateLog.notice("install: new input method \(isRunning ? "started" : "not started", privacy: .public)")
         }
         defaults.availableVersion = nil
         defaults.checkedAt = Date()
         // "Obadh … is available" is no longer true; leave nothing in Notification
         // Center that would open the updater for nothing.
         await Notifier.withdrawAll()
-        phase = .finished(release, isOn: await InputSourceCheck.isOn())
+        phase = .finished(release, isOn: await InputSourceCheck.isOn(), isRunning: isRunning || previous.isEmpty)
     }
 
     private func showProgress(_ fraction: Double, for release: Release) {

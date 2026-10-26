@@ -70,15 +70,18 @@ enum SystemInstall {
     /// macOS 26.3.1), which is why the earlier in-place update failed. The package
     /// replaces the bundle as a whole and its postinstall script registers the input
     /// method as root, the step System Settings depends on.
+    ///
+    /// The check made here, as the user, only fails early, before a password is
+    /// asked for. What is installed is decided as root by `PrivilegedInstallScript`,
+    /// on its own copy of the package.
     static func install() throws {
         let package = try packageToInstall()
-        let script = [
-            "set -e",
-            "PKG=\(quoted(package.path))",
-            // -target / because the package carries its own install location.
-            #"/usr/sbin/installer -pkg "$PKG" -target /"#,
-        ].joined(separator: "\n")
-        try runPrivileged(script)
+        guard let version = bundledVersion?.description else {
+            throw Failure.failed("This copy of the installer has no version.")
+        }
+        try runPrivileged(PrivilegedInstallScript.command(
+            package: package.path, version: version, requireSignature: isReleaseBuild
+        ))
     }
 
     /// Remove the input method for everyone on this Mac. Settings and learned words
@@ -94,7 +97,9 @@ enum SystemInstall {
             // receipt for files that are gone.
             "/usr/sbin/pkgutil --forget \(quoted(packageIdentifier)) >/dev/null 2>&1 || true",
         ].joined(separator: "\n")
-        try runPrivileged(script)
+        // Under the machine-wide install lock, like every install, so an uninstall
+        // never interleaves with one.
+        try runPrivileged("umask 077; exec /usr/bin/lockf -k -t 900 \(quoted(ReleaseIdentity.installLockPath)) /bin/sh -c \(quoted(script))")
     }
 
     // MARK: - The package
@@ -106,9 +111,9 @@ enum SystemInstall {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Obadh.pkg")
     }
 
-    /// The package, once it is known to be ours. Checked BEFORE the password prompt,
-    /// so nothing unsigned or from anyone else is ever handed to `installer` with
-    /// administrator rights.
+    /// The package, once it looks like ours. Checked before the password prompt, so
+    /// a package that would be refused is refused without one. This is not what keeps
+    /// anything unsigned from being installed: the root script verifies its own copy.
     ///
     /// A development build carries an unsigned package, and is allowed to install it
     /// only because it is itself not a released build: a released installer is signed

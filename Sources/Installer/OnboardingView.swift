@@ -287,13 +287,15 @@ struct OnboardingView: View {
             guard !Task.isCancelled else { return }
             InputSourceInstaller.log.notice("setup: copy finished")
 
-            guard registerInProcess() else {
-                go(.failed(.install, detail: "Obadh was copied, but macOS did not register it."))
-                return
-            }
+            // First, before anything that can fail: whoever was typing with the old
+            // input method gets the new one now, not after a registration problem.
             if !previous.isEmpty {
                 let started = await InputMethodHandover.startInstalled(replacing: previous)
                 InputSourceInstaller.log.notice("setup: new input method \(started ? "started" : "not started", privacy: .public)")
+            }
+            guard registerInProcess() else {
+                go(.failed(.install, detail: "Obadh was copied, but macOS did not register it."))
+                return
             }
             if wasOn, await isOn() {
                 guard !Task.isCancelled else { return }

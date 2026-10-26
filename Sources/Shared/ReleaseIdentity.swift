@@ -27,6 +27,14 @@ enum ReleaseIdentity {
     static let updaterPath = inputMethodPath + "/Contents/Helpers/ObadhUpdater.app"
     static let updaterExecutablePath = updaterPath + "/Contents/MacOS/ObadhUpdater"
 
+    /// Held by every install, from reading the installed version until the new one
+    /// is checked, so two installs can never overlap: one of them would act on a
+    /// version the other has already replaced, and could put an older release over
+    /// a newer one. In root's home, which only root can enter. Taken with flock(2)
+    /// by Obadh Updater and with lockf(1) by the installer's script; they exclude
+    /// each other.
+    static let installLockPath = "/private/var/root/org.unmukto.obadh.install.lock"
+
     /// Releases are GitHub Releases on this repository. There is no other server.
     static let repository = "unmukto-org/obadh-macos"
 

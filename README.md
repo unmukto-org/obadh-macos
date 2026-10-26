@@ -157,7 +157,10 @@ account, switching to another source first, and removes the bundle for everyone.
 Settings and learned words stay in each user's preferences, as an app's do.
 
 The privileged part is `/usr/sbin/installer` run on the carried package, behind the
-standard admin prompt, once the package is known to be signed by this team. The
+standard admin prompt. The root side copies the package into root's home and
+verifies that copy (signed by this team, notarized, our package at exactly the
+installer's version) before installing it, under a lock shared with Obadh Updater;
+[docs/updates.md](docs/updates.md#the-installers-root-step) has the details. The
 package cannot be relocated, so it can only install to `/Library/Input Methods`, and
 it replaces the bundle as a whole: macOS refuses to modify an installed app bundle
 even for root, which is why copying files into it stopped working. Its preinstall

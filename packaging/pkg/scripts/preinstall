@@ -1,6 +1,21 @@
 #!/bin/sh
-# Stop the running input method before its files are replaced, so it cannot go on
-# serving from a half-replaced bundle. Text Input Services relaunches it from the
-# new files on the next keystroke.
+# Stop the running input method before its files are replaced, and wait until it
+# has, so nothing ever serves from a bundle being replaced. Text Input Services, or
+# the installer and Obadh Updater straight after installing, start the new one.
+#
+# SIGTERM asks it to quit: from 1.1 it answers by quitting normally, because macOS
+# counts a process killed by a signal as a crash and bars an input method that
+# crashes too often from every running app. There is deliberately no SIGKILL
+# fallback. If it has not quit within ten seconds the install stops here, before
+# anything is changed, and can simply be tried again.
 /usr/bin/pkill -x Obadh 2>/dev/null
+waited=0
+while /usr/bin/pgrep -x Obadh >/dev/null 2>&1; do
+    if [ "$waited" -ge 100 ]; then
+        echo "Obadh did not quit; nothing was changed." >&2
+        exit 1
+    fi
+    /bin/sleep 0.1
+    waited=$((waited + 1))
+done
 exit 0
