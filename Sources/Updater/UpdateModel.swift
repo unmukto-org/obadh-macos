@@ -203,6 +203,9 @@ final class UpdateModel {
 
         // Install, as root, behind the system's password prompt.
         phase = .installing(release)
+        // Who is using the input method now, so the new one can be started in its
+        // place the moment it is installed (see InputMethodHandover).
+        let previous = InputMethodHandover.runningProcesses()
         // Let the window draw the new state before the prompt takes the main thread.
         try? await Task.sleep(for: .milliseconds(150))
         do throws(Administrator.Failure) {
@@ -232,6 +235,10 @@ final class UpdateModel {
 
         // Done: the root step has already confirmed the version and the signature.
         updateLog.notice("install: \(release.version.description, privacy: .public) installed")
+        if !previous.isEmpty {
+            let started = await InputMethodHandover.startInstalled(replacing: previous)
+            updateLog.notice("install: new input method \(started ? "started" : "not started", privacy: .public)")
+        }
         defaults.availableVersion = nil
         defaults.checkedAt = Date()
         // "Obadh … is available" is no longer true; leave nothing in Notification

@@ -267,6 +267,9 @@ struct OnboardingView: View {
             let wasOn = SystemInstall.installedVersion != nil ? await isOn() : false
             guard !Task.isCancelled else { return }
             go(.working(updating ? "Updating…" : "Installing…"))
+            // Who is using the input method now, so the new one can be started in
+            // its place the moment it is installed (see InputMethodHandover).
+            let previous = InputMethodHandover.runningProcesses()
             do {
                 try SystemInstall.install()
             } catch SystemInstall.Failure.cancelled {
@@ -287,6 +290,10 @@ struct OnboardingView: View {
             guard registerInProcess() else {
                 go(.failed(.install, detail: "Obadh was copied, but macOS did not register it."))
                 return
+            }
+            if !previous.isEmpty {
+                let started = await InputMethodHandover.startInstalled(replacing: previous)
+                InputSourceInstaller.log.notice("setup: new input method \(started ? "started" : "not started", privacy: .public)")
             }
             if wasOn, await isOn() {
                 guard !Task.isCancelled else { return }

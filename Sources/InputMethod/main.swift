@@ -50,4 +50,18 @@ let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main.bundl
 NSLog("[Obadh] input method server started on \(connectionName)")
 
 _ = server
+
+// SIGTERM is how the installer package's preinstall script stops this process
+// before replacing it, and it is answered by quitting the ordinary way rather than
+// dying on the signal. macOS counts an input method killed by a signal as a crash,
+// and one that crashes too often recently is barred from launching for every app
+// already running, which leaves those apps typing Latin until they are quit.
+// Measured: four kills within about a minute and a half triggered it ("died too
+// many times recently, macOS system will prohibit it to be launched"); a quit
+// that exits normally was not counted at all.
+signal(SIGTERM, SIG_IGN)
+let terminationRequest = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+terminationRequest.setEventHandler { NSApp.terminate(nil) }
+terminationRequest.resume()
+
 NSApplication.shared.run()
