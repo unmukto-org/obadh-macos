@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "15.0"
-    MARKETING_VERSION: "1.0.1"
+    MARKETING_VERSION: "1.1"
     GENERATE_INFOPLIST_FILE: NO
     DEAD_CODE_STRIPPING: YES
     # Every build runs under the hardened runtime, not only the notarized one, so
