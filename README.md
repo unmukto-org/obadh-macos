@@ -35,21 +35,25 @@ and runs `xcodegen generate`. For signing, copy
 A macOS input method lives in a system input-methods directory.
 
 ```bash
-./scripts/install-local.sh    # build, install to /Library/Input Methods, reload (asks for sudo)
+./scripts/install-local.sh    # build, package, install with installer(8) (asks for sudo)
 ```
 
 Or build the disk image with `./scripts/package.sh --local` and run the installer
 on it, which is what a user does.
 
-`install-local.sh` updates the bundle in place and calls `Obadh --register`, which
-registers the input source through `TISRegisterInputSource` so it is usable
+`install-local.sh` builds a local, unsigned installer package and installs it with
+`installer(8)`, as a release installs. The package's postinstall script registers
+the input source through `TISRegisterInputSource`, as root, so it is usable
 immediately rather than at the next login scan. Add the source in System Settings >
 Keyboard > Input Sources, with +, under Bangla: বাংলা (অবাধ).
 
-Do not delete and recopy the installed bundle, and do not launch it with `open`.
-The first eventually makes Text Input Services drop the input source; the second
-takes the input method connection name from the copy the system owns. Either way
-every keystroke is swallowed until it is repaired.
+Do not copy files into the installed bundle, delete and recopy it, or start a second
+copy while one is running. macOS refuses the first once a package has installed
+it; the second eventually makes Text Input Services drop the input source; the
+third takes the input method connection name from the copy the system owns. And do
+not kill the input method repeatedly: macOS treats a signal death as a crash, and
+after a few within a minute or two it bars the input method from every app already
+running, which then types Latin until each is quit.
 
 Local development uses a dev-signed build under the hardened runtime, the same
 restrictions a released copy runs under. See Distribution below for releases.
