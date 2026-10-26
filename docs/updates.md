@@ -141,10 +141,12 @@ the installer's own version, since the installer is also how someone reinstalls 
 goes back a version on purpose. Every tool it runs is time-limited by a supervisor
 that stays in control (`bounded`, perl's fork, setpgrp, waitpid and kill): the tool
 runs in a process group of its own with its output in a file, never a pipe, and at
-the deadline the supervisor records that it fired and sends SIGKILL to that group.
-It reaps the tool only afterwards, so the IDs it signals cannot have been reused,
-and a timeout is read from that record, never inferred from an exit status. Without
-`/usr/bin/perl` the install stops before changing anything. If `installer` fails
+the deadline the supervisor sends SIGKILL to that group and to the tool itself by
+process ID, then reaps it. It reaps the tool only afterwards, so the IDs it signals
+cannot have been reused. It reports what happened on its own channel ("exit N" or
+"timeout"); without a valid report the state is unknown, and for `installer` that
+is never treated as success. Without `/usr/bin/perl` the install stops before
+changing anything. If `installer` fails
 after writing the payload, the script checks the installed bundle with `codesign`
 against the same requirement before calling it installed.
 

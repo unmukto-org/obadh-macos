@@ -149,9 +149,7 @@ final class UpdateModel {
             if case .withoutPackage(let version) = error, !(version > installed) {
                 updateLog.notice("check: latest \(version.description, privacy: .public) has no package and is not newer than \(installed.description, privacy: .public)")
                 defaults.checkedAt = Date()
-                defaults.availableVersion = nil
-                await Notifier.withdrawAll()
-                phase = .upToDate(installed)
+                await settleWithNothingNewer(installed: installed, release: nil)
                 return
             }
             return fail(.check, Self.message(for: error), "\(error)", nil)
@@ -162,14 +160,22 @@ final class UpdateModel {
         if release.version > installed {
             defaults.availableVersion = release.version
             phase = .available(release, installed: installed)
-        } else if RootInstall.signatureProblem(at: ReleaseIdentity.inputMethodPath) != nil {
-            // What is installed is the newest release or newer, but its code does not
-            // verify: not "up to date", and not something to reinstall automatically.
+        } else {
+            await settleWithNothingNewer(installed: installed, release: release)
+        }
+    }
+
+    /// The one way a check ends with nothing newer to offer, whichever way the feed
+    /// answered, so no path can call Obadh up to date without this: the installed
+    /// version counts only if its code passes the signature requirement. If it does
+    /// not, it is not "up to date", and not something to reinstall automatically.
+    private func settleWithNothingNewer(installed: ReleaseVersion, release: Release?) async {
+        defaults.availableVersion = nil
+        await Notifier.withdrawAll()
+        if RootInstall.signatureProblem(at: ReleaseIdentity.inputMethodPath) != nil {
             fail(.damaged, Self.damagedMessage, "Version \(installed) is installed but does not pass its signature check.", release)
         } else {
-            defaults.availableVersion = nil
             phase = .upToDate(installed)
-            await Notifier.withdrawAll()
         }
     }
 

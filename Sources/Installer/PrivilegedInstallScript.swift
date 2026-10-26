@@ -71,63 +71,71 @@ enum PrivilegedInstallScript {
         fail() { echo "$2" >&2; exit "$1"; }
 
         # bounded SECONDS OUTPUT COMMAND...: runs COMMAND with its standard output and
-        # error in the file OUTPUT, and returns its status, or 124 if it ran out of time.
+        # error in the file OUTPUT, and returns its status, or 124 if it ran out of
+        # time, or 125 if the supervision itself did not report. Sets $expired to 0
+        # (finished), 1 (stopped at the limit) or unknown (no valid report): callers
+        # that must know whether a command is still running test that, never the
+        # status, since a command can exit 124 or 125 by itself.
         #
         # A supervisor stays in control the whole time, so the limit holds whatever
         # the command does with signals. It runs COMMAND in a process group of its
-        # own and polls it; at the deadline it records that it fired (OUTPUT.expired)
-        # and sends SIGKILL, which cannot be caught or ignored, to that group, which
-        # also takes down whatever the command started in it. The supervisor does not
-        # reap the command until after that, so the command's process and group IDs
-        # stay reserved and no other process can be hit. Expiry is read from the
-        # record, never inferred from how the command ended. Output goes to a file,
-        # never a pipe, so nothing the command leaves running can hold this script up.
+        # own (or not at all, if that fails) and polls it. At the deadline it sends
+        # SIGKILL, which cannot be caught or ignored, to that group and to COMMAND
+        # itself by process ID, so a command that moved itself to another group is
+        # stopped too; then it reaps it. It reaps COMMAND only after signalling, so
+        # the IDs it signals are still reserved and no other process can be hit. It
+        # writes nothing to disk to do this. Its outcome comes back on its own
+        # standard output, a pipe COMMAND does not hold: "exit N" or "timeout".
         #
-        # One limit: a process the command starts that leaves the group (setsid or
-        # setpgid) escapes the kill. The supervisor still returns at the deadline,
-        # since it waits only for the command itself, which SIGKILL ends; and that
-        # process holds no pipe of this script's. The system tools run here are not
-        # known to do this.
+        # Output goes to a file, never a pipe, so nothing COMMAND leaves running can
+        # hold this script up. One limit: a process COMMAND starts that leaves the
+        # group escapes the kill; it holds no pipe of this script's, and the system
+        # tools run here are not known to do it.
         #
         # The supervisor is perl's fork, setpgrp, waitpid and kill. Without
         # /usr/bin/perl the install stops here, before anything is changed.
         SUPERVISOR='use POSIX ":sys_wait_h";
             my ($limit, $output) = splice(@ARGV, 0, 2);
+            $| = 1;
             my $pid = fork;
-            exit 125 unless defined $pid;
+            exit 1 unless defined $pid;
             if ($pid == 0) {
-                setpgrp(0, 0);
-                open(STDIN, "<", "/dev/null") or exit 126;
-                open(STDOUT, ">", $output) or exit 126;
-                open(STDERR, ">&", \*STDOUT) or exit 126;
+                setpgrp(0, 0) or POSIX::_exit(126);
+                open(STDIN, "<", "/dev/null") or POSIX::_exit(126);
+                open(STDOUT, ">", $output) or POSIX::_exit(126);
+                open(STDERR, ">&", \*STDOUT) or POSIX::_exit(126);
                 exec { $ARGV[0] } @ARGV;
-                exit 126;
+                POSIX::_exit(126);
             }
             my $deadline = time + $limit;
             while (1) {
-                my $done = waitpid($pid, WNOHANG);
-                exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8)) if $done == $pid;
+                if (waitpid($pid, WNOHANG) == $pid) {
+                    print "exit ", (($? & 127) ? 128 + ($? & 127) : ($? >> 8)), "\n";
+                    exit 0;
+                }
                 if (time >= $deadline) {
-                    open(my $record, ">", "$output.expired") or exit 125;
-                    close($record);
                     kill("KILL", -$pid);
+                    kill("KILL", $pid);
                     waitpid($pid, 0);
-                    exit 124;
+                    print "timeout\n";
+                    exit 0;
                 }
                 select(undef, undef, undef, 0.1);
             }'
 
-        # Also sets $expired to 1 when the limit was reached and 0 otherwise, which
-        # is what callers that must tell a timeout apart test: a command can exit 124
-        # by itself.
         bounded() {
             limit=$1 output=$2; shift 2
             [ -x /usr/bin/perl ] || fail 74 "This Mac has no /usr/bin/perl, which time-limits each step of the install. Nothing was changed."
-            /bin/rm -f "$output.expired"
-            expired=0
-            /usr/bin/perl -e "$SUPERVISOR" "$limit" "$output" "$@" && result=0 || result=$?
-            [ -e "$output.expired" ] && { expired=1; return 124; }
-            return "$result"
+            outcome=$(/usr/bin/perl -e "$SUPERVISOR" "$limit" "$output" "$@" 2>/dev/null) || outcome=''
+            case $outcome in
+                timeout) expired=1; return 124 ;;
+                "exit "*)
+                    code=${outcome#exit }
+                    case $code in ''|*[!0-9]*) ;; *) [ "$code" -le 255 ] && { expired=0; return "$code"; } ;; esac
+                    ;;
+            esac
+            expired=unknown
+            return 125
         }
 
         # What a bounded command wrote, at most 64 KiB of it.
@@ -216,7 +224,9 @@ enum PrivilegedInstallScript {
         status=0
         bounded 900 "$work/installer.log" /usr/sbin/installer -pkg "$pkg" -target / || status=$?
         [ "$status" = 0 ] && exit 0
-        [ "$expired" = 1 ] && fail 73 "The installer did not finish in time. Obadh may be partly installed; run Install Obadh again."
+        # Stopped at its limit, or supervision did not report: either way the
+        # transaction may still be running, so nothing is reconciled.
+        [ "$expired" != 0 ] && fail 73 "The installer did not finish in time. Obadh may be partly installed; run Install Obadh again."
 
         # The installer failed. A late step can fail after the payload is written,
         # so what is on disk decides: this version, with code that verifies, is

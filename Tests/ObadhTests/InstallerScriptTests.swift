@@ -178,6 +178,29 @@ struct InstallerScriptTests {
         #expect(elapsed < 5)
     }
 
+    /// A command that moves itself out of its process group is still stopped: the
+    /// supervisor also kills it by its process ID, which it has not reaped yet.
+    @Test func boundedStopsACommandThatLeavesItsGroup() {
+        let (result, elapsed) = script(#"""
+            bounded 1 "$1/out" /usr/bin/perl -e 'use POSIX; POSIX::setpgid(0, getpgrp(getppid())) or exit 9; sleep 30'
+            echo "status $? expired $expired"
+            """#)
+        #expect(result.output.contains("status 124 expired 1"), "\(result.output)")
+        #expect(elapsed < 6)
+    }
+
+    /// The outcome comes only from the supervisor's own report. Without a valid one
+    /// the state is unknown, never success, whatever the command did.
+    @Test(arguments: [#"SUPERVISOR='print "garbage\n"'"#, "SUPERVISOR='exit 0'", #"SUPERVISOR='print "exit 999\n"'"#])
+    func anUnreportedOutcomeIsUnknown(supervisor: String) {
+        let (result, _) = script(supervisor + #"""
+
+            bounded 5 "$1/out" /bin/echo hi
+            echo "status $? expired $expired"
+            """#)
+        #expect(result.output.contains("status 125 expired unknown"), "\(result.output)")
+    }
+
     /// Without the supervisor nothing runs: the install stops before changing anything.
     @Test func withoutPerlNothingRuns() {
         let functions = PrivilegedInstallScript.functions.replacingOccurrences(of: "/usr/bin/perl", with: "/nonexistent/perl")
