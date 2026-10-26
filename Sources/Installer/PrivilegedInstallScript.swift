@@ -83,6 +83,12 @@ enum PrivilegedInstallScript {
         # record, never inferred from how the command ended. Output goes to a file,
         # never a pipe, so nothing the command leaves running can hold this script up.
         #
+        # One limit: a process the command starts that leaves the group (setsid or
+        # setpgid) escapes the kill. The supervisor still returns at the deadline,
+        # since it waits only for the command itself, which SIGKILL ends; and that
+        # process holds no pipe of this script's. The system tools run here are not
+        # known to do this.
+        #
         # The supervisor is perl's fork, setpgrp, waitpid and kill. Without
         # /usr/bin/perl the install stops here, before anything is changed.
         SUPERVISOR='use POSIX ":sys_wait_h";
