@@ -149,7 +149,9 @@ is unforgiving about how that happens. Three things, each measured on macOS 26:
    LaunchServices, the way the agent does (`InputMethodHandover`), only when none is
    running. The gap shrinks to the moment it takes to launch, while their own
    window is in front, and the agent hands every app the new endpoint as it
-   registers.
+   registers. The launch goes through `/usr/bin/open`, not `NSWorkspace`: an app
+   that launches another with `NSWorkspace` becomes its parent, and when a regular
+   app such as the installer quits, loginwindow force-quits what it launched.
 3. **An app in front and typing through the swap loses it until it is switched
    away from and back.** Nothing on our side can reach into that app. In an update
    the updater's window and the password prompt are in front, so it does not arise;
