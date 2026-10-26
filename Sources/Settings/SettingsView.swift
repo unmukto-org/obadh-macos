@@ -19,6 +19,14 @@ struct SettingsView: View {
     @AppStorage(ObadhPreferences.autoInsertEnabledKey)
     private var autoInsertEnabled = ObadhPreferences.defaultAutoInsertEnabled
 
+    @AppStorage(UpdateDefaults.automaticChecksKey)
+    private var automaticUpdateChecks = UpdateDefaults.defaultAutomaticChecks
+
+    /// Written by Obadh Updater after each check, so the row below changes while
+    /// the window is open when a check finds something.
+    @AppStorage(UpdateDefaults.availableVersionKey)
+    private var availableUpdate: String?
+
     private let learnedWords = LearnedWordStore()
     /// Shown next to Reset so the button is not blind. Autocorrect learns words
     /// silently, and this row is the only place that state is visible or undoable.
@@ -66,6 +74,25 @@ struct SettingsView: View {
                 // correction, and nothing on screen would suggest it.
                 Text("Press the left arrow to keep your own spelling. Obadh learns that word and stops correcting it.")
             }
+
+            Section {
+                // Sparkle's wording, which is what most Mac apps outside the App
+                // Store say for this.
+                Toggle("Automatically check for updates", isOn: $automaticUpdateChecks)
+
+                LabeledContent("Obadh \(UpdaterLauncher.runningVersion?.description ?? "")") {
+                    if let update = offeredUpdate {
+                        Button("Update to \(update.description)…") { UpdaterLauncher.showUpdater() }
+                    } else {
+                        Button("Check Now") { UpdaterLauncher.showUpdater() }
+                    }
+                }
+            } header: {
+                Text("Updates")
+            } footer: {
+                // The one network request Obadh makes, said where it is switched off.
+                Text("Once a day, Obadh Updater asks GitHub for the newest release. Nothing you type is ever sent.")
+            }
         }
         .formStyle(.grouped)
         .frame(width: 480)
@@ -77,6 +104,15 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             refreshLearnedWordCount()
         }
+    }
+
+    /// Only a release newer than this one: once it installs, the stored version is
+    /// no longer newer and the row goes back to Check Now on its own.
+    private var offeredUpdate: ReleaseVersion? {
+        guard let availableUpdate, let version = ReleaseVersion(availableUpdate),
+              let running = UpdaterLauncher.runningVersion, version > running
+        else { return nil }
+        return version
     }
 
     private func refreshLearnedWordCount() {

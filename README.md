@@ -126,11 +126,13 @@ required for Text Input Services to register it as an input source.
 ## Distribution
 
 `scripts/package.sh` builds `dist/Obadh.dmg`, which holds one app, the installer
-`Install Obadh.app`. The installer carries the input method, `Obadh.app`, in
-`Contents/Helpers`. The input method, the installer and the disk image are each
-Developer ID signed, notarized and stapled. There is no installer package. `scripts/publish.sh` attaches it to a
-GitHub Release. [docs/releasing.md](docs/releasing.md)
-has the one-time setup and the steps for each release.
+`Install Obadh.app`. The installer carries `Obadh.pkg`, a signed installer package
+holding the input method, `Obadh.app`, which itself carries Obadh Updater in
+`Contents/Helpers`. Everything is Developer ID signed, and the input method, the
+package, the installer and the disk image are each notarized and stapled.
+`scripts/publish.sh` attaches the disk image and the package to a GitHub Release.
+[docs/releasing.md](docs/releasing.md) has the one-time setup and the steps for each
+release.
 
 Inside the disk image the installer sits over a background that says
 to double-click it, and there is no Applications shortcut to drag it to.
@@ -150,16 +152,14 @@ needs no password), or uninstall it. Uninstalling turns Obadh off for the curren
 account, switching to another source first, and removes the bundle for everyone.
 Settings and learned words stay in each user's preferences, as an app's do.
 
-The privileged part is one shell script behind the standard admin prompt. It keeps
-`/Library/Input Methods` owned by root and not writable by anyone else, refuses a
-symbolic link, checks the carried input method's signature against the team and
-bundle ID before touching anything, and updates an existing install in place,
-syncing files into the existing bundle directory rather than deleting it: deleting
-and recreating the registered bundle made Text Input Services drop the source. The
-installed copy is made root's, loses the quarantine mark the download put on it,
-and has its signature verified again.
+The privileged part is `/usr/sbin/installer` run on the carried package, behind the
+standard admin prompt, once the package is known to be signed by this team. The
+package cannot be relocated, so it can only install to `/Library/Input Methods`, and
+it replaces the bundle as a whole: macOS refuses to modify an installed app bundle
+even for root, which is why copying files into it stopped working. Its preinstall
+script stops the running input method; its postinstall script registers it.
 
-The script also registers the input method as root, in the logged-in user's
+The postinstall script registers the input method as root, in the logged-in user's
 session. The Allow prompt is drawn by the Keyboard pane of System Settings, which
 looks the source up in the system-wide cache,
 `/System/Library/Caches/com.apple.IntlDataCache.le.kbdx`, and only a registration
@@ -179,9 +179,20 @@ The input method itself starts, or registers, only as
 `/Library/Input Methods/Obadh.app`, so a stray launch, including from inside the
 installer, cannot take the input method connection name from the running one.
 
-Distribution needs a Developer ID Application certificate and a notarytool
-credential. A Developer ID Installer certificate is not needed, since nothing here
-is a `.pkg`.
+Distribution needs Developer ID Application and Developer ID Installer
+certificates and a notarytool credential.
+
+## Updates
+
+From 1.1, Obadh updates itself from GitHub Releases, with no server of its own.
+Obadh Updater, a separate app inside the input method's bundle, checks once a day
+while Obadh is in use. It is the only part of Obadh that uses the network: the
+input method never opens a connection, and `scripts/package.sh` fails a release
+whose input method or installer binary links any network symbol. A package is
+installed only once it is verified, again as root on a root-owned copy, as
+notarized, signed by this team, our package at our install location, and newer
+than what is installed. [docs/updates.md](docs/updates.md) has the design, the trust
+model, and how to test an update before publishing it.
 
 ## Project layout
 
@@ -190,12 +201,14 @@ rust/ObadhBridge/     staticlib shim that pins the engine's C ABI symbols
 Sources/InputMethod/  IMKServer bootstrap, ObadhInputController, composition state
 Sources/CandidateWindow/  candidate bar panel, placement, and selection
 Sources/Settings/     the menu-bar settings pane and the preferences it reads
-Sources/Installer/    the installer app: first-run setup and the privileged copy
-Sources/Shared/       input-source registration, used by both apps
+Sources/Installer/    the installer app: first-run setup and the privileged install
+Sources/Updater/      Obadh Updater: the only code that uses the network
+Sources/Distribution/ brand views and the admin prompt, for the installer and updater
+Sources/Shared/       input-source registration, release identity and versions
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
 Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
-docs/                 vocabulary mapping, and how to release
+docs/                 vocabulary mapping, how updates work, and how to release
 scripts/              build, install, packaging, and publishing
 Config/               signing configuration and entitlements
 ```

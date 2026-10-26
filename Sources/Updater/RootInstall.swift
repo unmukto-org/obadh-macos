@@ -1,0 +1,144 @@
+import Foundation
+import Security
+
+/// The one thing the updater does as root: install a verified package.
+///
+///     ObadhUpdater --install-package <downloaded.pkg> <version>
+///
+/// Started by the updater through the administrator prompt, by its fixed installed
+/// path, which only root can change. It trusts nothing the user's side did:
+///
+/// 1. It runs only as root, and only as the copy inside the installed input method.
+/// 2. It copies the package into a directory of its own that only root can enter,
+///    reading it once without following links. From then on nothing the user's
+///    processes can touch is used, so the file cannot be swapped between being
+///    checked and being installed.
+/// 3. It verifies that copy completely, against the version on disk right now.
+/// 4. It hands that same copy to `/usr/sbin/installer`.
+/// 5. It checks what was installed: the version, and the bundle's code signature
+///    against a requirement for this team's notarized Developer ID code.
+///
+/// Every outcome has its own exit status, and one line on standard error says what
+/// happened, which is what the administrator prompt hands back to the updater.
+enum RootInstall {
+    enum Outcome: Int32 {
+        case installed = 0
+        case usage = 64
+        case notRoot = 65
+        case untrustedLocation = 66
+        case copyFailed = 67
+        case rejected = 68
+        case installerFailed = 69
+        case unexpectedResult = 70
+    }
+
+    static let argument = "--install-package"
+
+    /// What the installed input method must satisfy afterwards: Apple-anchored,
+    /// our bundle identifier, a Developer ID Application certificate of this team
+    /// issued under Apple's Developer ID authority, and notarized.
+    static let installedRequirement = """
+        anchor apple generic \
+        and identifier "\(ReleaseIdentity.inputMethodBundleIdentifier)" \
+        and certificate leaf[subject.OU] = "\(ReleaseIdentity.teamIdentifier)" \
+        and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+        and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
+        and notarized
+        """
+
+    /// The command the updater runs as root, quoted for `/bin/sh`.
+    static func command(package: URL, version: ReleaseVersion) -> String {
+        [ReleaseIdentity.updaterExecutablePath, argument, package.path, version.description]
+            .map(Administrator.quotedForShell)
+            .joined(separator: " ")
+    }
+
+    static func main(_ arguments: [String]) -> Int32 {
+        let (outcome, message) = perform(arguments)
+        updateLog.notice("root step: \(String(describing: outcome), privacy: .public): \(message, privacy: .public)")
+        FileHandle.standardError.write(Data("\(message)\n".utf8))
+        return outcome.rawValue
+    }
+
+    private static func perform(_ arguments: [String]) -> (Outcome, String) {
+        guard arguments.count == 2, let version = ReleaseVersion(arguments[1]) else {
+            return (.usage, "usage: \(argument) <package> <version>")
+        }
+        let source = URL(fileURLWithPath: arguments[0])
+
+        guard getuid() == 0, geteuid() == 0 else {
+            return (.notRoot, "The install step must run as root.")
+        }
+        // Run from anywhere else, this binary could have been put there by anyone.
+        guard let executable = Bundle.main.executablePath,
+              (executable as NSString).resolvingSymlinksInPath == ReleaseIdentity.updaterExecutablePath,
+              FileSafety.isRootControlled(ReleaseIdentity.updaterExecutablePath)
+        else {
+            return (.untrustedLocation, "The install step runs only from \(ReleaseIdentity.updaterExecutablePath).")
+        }
+
+        let work: URL
+        let package: URL
+        do {
+            work = try FileSafety.makeRootPrivateDirectory(prefix: "org.unmukto.obadh.install")
+            package = try FileSafety.copyRegularFile(
+                at: source, into: work, named: ReleaseIdentity.packageAssetName, limit: PackageVerifier.sizeLimit
+            )
+        } catch {
+            return (.copyFailed, "The package could not be taken in: \(error)")
+        }
+        defer { try? FileManager.default.removeItem(at: work) }
+        // Created by root just now, so this holds unless something is badly wrong.
+        guard FileSafety.isRootControlled(package.path) else {
+            return (.copyFailed, "The working copy is not root's alone.")
+        }
+
+        let installed = ReleaseIdentity.installedVersion
+        do {
+            try PackageVerifier.verify(
+                packageAt: package,
+                expecting: .init(version: version, installed: installed),
+                workDirectory: work
+            )
+        } catch {
+            return (.rejected, "The package was not installed: \(error)")
+        }
+
+        let result = Tool.run("/usr/sbin/installer", ["-pkg", package.path, "-target", "/"], timeout: 15 * 60)
+        guard result.status == 0, !result.timedOut else {
+            let tail = result.output.split(separator: "\n").suffix(3).joined(separator: " ")
+            return (.installerFailed, "The installer failed: \(tail)")
+        }
+
+        guard ReleaseIdentity.installedVersion == version else {
+            return (.unexpectedResult, "After installing, version \(ReleaseIdentity.installedVersion?.description ?? "none") is installed, not \(version).")
+        }
+        if let problem = signatureProblem(at: ReleaseIdentity.inputMethodPath) {
+            return (.unexpectedResult, "The installed input method fails its signature check: \(problem)")
+        }
+        return (.installed, "Obadh \(version) is installed.")
+    }
+
+    /// Nil when the bundle at `path` satisfies `installedRequirement`, with every
+    /// nested piece of code checked too; otherwise why not.
+    static func signatureProblem(at path: String) -> String? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code else {
+            return "it is not code."
+        }
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(installedRequirement as CFString, [], &requirement) == errSecSuccess,
+              let requirement
+        else {
+            return "the requirement does not compile."
+        }
+        var error: Unmanaged<CFError>?
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        let status = SecStaticCodeCheckValidityWithErrors(code, flags, requirement, &error)
+        guard status == errSecSuccess else {
+            let reason = error?.takeRetainedValue().localizedDescription ?? "status \(status)"
+            return reason
+        }
+        return nil
+    }
+}

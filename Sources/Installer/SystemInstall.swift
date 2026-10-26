@@ -3,19 +3,14 @@ import Foundation
 /// Installs, updates and uninstalls the input method in `/Library/Input Methods`,
 /// which is where one available to every account on the Mac has to live.
 ///
-/// The privileged work is done by AppleScript's `do shell script … with
-/// administrator privileges`, which puts up the standard macOS admin prompt and
-/// runs one shell script as root. The alternatives were both worse.
-/// `SMAppService.daemon` needs the user to go approve a background item in System
-/// Settings, which is more work than a password for something this rare.
-/// `SMJobBless` means shipping, signing and version-matching a separate privileged
-/// helper, for a copy and a delete.
+/// The privileged work is one shell script run as root behind the standard macOS
+/// admin prompt; `Administrator` explains why that and not a helper.
 ///
-/// `@MainActor` because `NSAppleScript` puts up a window.
+/// `@MainActor` because the prompt is a window.
 @MainActor
 enum SystemInstall {
-    static let directoryPath = "/Library/Input Methods"
-    static let destinationPath = directoryPath + "/Obadh.app"
+    static let directoryPath = ReleaseIdentity.installDirectory
+    static let destinationPath = ReleaseIdentity.inputMethodPath
 
     enum Failure: Error {
         /// The admin prompt was dismissed. Not an error worth shouting about.
@@ -104,7 +99,7 @@ enum SystemInstall {
 
     // MARK: - The package
 
-    static let packageIdentifier = "org.unmukto.inputmethod.obadh"
+    static let packageIdentifier = ReleaseIdentity.packageIdentifier
 
     /// The installer package this app carries.
     static var bundledPackageURL: URL {
@@ -143,7 +138,7 @@ enum SystemInstall {
             .contains("Authority=Developer ID Application: ")
     }
 
-    private static let teamIdentifier = "YRBZTPZS42"
+    private static let teamIdentifier = ReleaseIdentity.teamIdentifier
 
     /// Runs a tool and returns everything it printed, on both streams.
     private static func run(_ tool: String, _ arguments: [String]) -> String {
@@ -164,33 +159,18 @@ enum SystemInstall {
     }
 
     private static func runPrivileged(_ script: String) throws {
-        let source = "do shell script \(quotedForAppleScript(script)) with administrator privileges"
-        guard let appleScript = NSAppleScript(source: source) else {
-            throw Failure.failed("The install script could not be prepared.")
+        do throws(Administrator.Failure) {
+            try Administrator.run(script)
+        } catch {
+            switch error {
+            case .cancelled: throw Failure.cancelled
+            case .failed(_, let message): throw Failure.failed(message)
+            }
         }
-        var error: NSDictionary?
-        appleScript.executeAndReturnError(&error)
-        guard let error else { return }
-        // -128 is the standard "user cancelled" code, which every AppleScript
-        // authorization dialog returns when it is dismissed.
-        if (error[NSAppleScript.errorNumber] as? Int) == -128 {
-            throw Failure.cancelled
-        }
-        throw Failure.failed(error[NSAppleScript.errorMessage] as? String ?? "Unknown error.")
     }
 
-    // MARK: - Quoting
-
-    /// Single-quoted for the shell, with embedded single quotes closed and reopened,
-    /// so a path containing quotes or spaces cannot break out into another command.
     private static func quoted(_ text: String) -> String {
-        "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-    }
-
-    private static func quotedForAppleScript(_ text: String) -> String {
-        "\"" + text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        Administrator.quotedForShell(text)
     }
 }
 

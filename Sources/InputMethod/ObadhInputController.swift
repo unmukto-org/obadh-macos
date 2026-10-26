@@ -45,6 +45,9 @@ final class ObadhInputController: IMKInputController {
         // Idempotent: opens the deterministic engine handle (and autocorrect /
         // autosuggest if their artifacts are bundled).
         _ = engine.configureModels(in: Bundle.main)
+        // At most once a day, and only a preferences read when not due. The check
+        // itself runs in Obadh Updater, never in this process.
+        UpdaterLauncher.checkIfDue()
     }
 
     override func deactivateServer(_ sender: Any!) {
@@ -61,7 +64,10 @@ final class ObadhInputController: IMKInputController {
 
     /// The menu under the input source in the menu bar. One item: everything it
     /// could hold is in the settings window, and a duplicate toggle here would be a
-    /// second place for the same switch to disagree with itself.
+    /// second place for the same switch to disagree with itself. A second item
+    /// appears only while an update is waiting, which is the one thing worth
+    /// interrupting that rule for: it is how someone who declined notifications
+    /// still finds out.
     ///
     /// `Settings…` rather than `Preferences…` because that is what macOS has called
     /// it since Ventura, and because the system's own item three rows below in this
@@ -79,11 +85,24 @@ final class ObadhInputController: IMKInputController {
         )
         settings.target = self
         menu.addItem(settings)
+        if let version = UpdaterLauncher.availableUpdate {
+            let update = NSMenuItem(
+                title: "Update Obadh to \(version)…",
+                action: #selector(showUpdater(_:)),
+                keyEquivalent: ""
+            )
+            update.target = self
+            menu.addItem(update)
+        }
         return menu
     }
 
     override func showPreferences(_ sender: Any!) {
         SettingsWindowController.shared.show()
+    }
+
+    @objc private func showUpdater(_ sender: Any?) {
+        UpdaterLauncher.showUpdater()
     }
 
     // MARK: Input

@@ -5,8 +5,10 @@
 # method, which /usr/sbin/installer puts in /Library/Input Methods and whose
 # postinstall script registers it. The same package is what an update installs.
 #
-# Four things are signed and notarized, inside out: the input method, the package
-# around it, the installer around that, and the disk image.
+# Five things are signed, inside out: Obadh Updater (inside the input method), the
+# input method, the package around it, the installer around that, and the disk
+# image. All but the updater are notarized on their own; the updater is notarized
+# as part of the input method that carries it.
 #
 #   ./scripts/package.sh           the release build (needs the one-time setup in
 #                                  docs/releasing.md: a Developer ID Application
@@ -34,6 +36,7 @@ PROFILE="${OBADH_NOTARY_PROFILE:-obadh-notary}"
 DIST="$ROOT/dist"
 APP="$DIST/Install Obadh.app"
 INPUT_METHOD="$DIST/Obadh.app"
+UPDATER="$INPUT_METHOD/Contents/Helpers/ObadhUpdater.app"
 PKG="$DIST/Obadh.pkg"
 DMG="$DIST/Obadh.dmg"
 ENTITLEMENTS="$ROOT/Config/Obadh.entitlements"
@@ -57,6 +60,22 @@ notarize() {
     fail "notarization of $(basename "$file") was not accepted"
   fi
   echo "    accepted ($id)"
+}
+
+# Only Obadh Updater may use the network. The input method sees every keystroke and
+# the installer runs with administrator rights, and neither opens a connection;
+# this holds them to it by looking at what their binaries link. The updater is
+# checked too, so a check that stopped finding anything would fail rather than pass.
+NETWORK_SYMBOLS='URLSession|NSURLConnection|NSURLRequest|URLRequest|CFNetwork|CFStream|CFHTTP|nw_connection|nw_endpoint|getaddrinfo|_socket$|_connect$'
+check_network_boundary() {
+  local found
+  for binary in "$INPUT_METHOD/Contents/MacOS/Obadh" "$APP/Contents/MacOS/Install Obadh"; do
+    found="$(nm -u "$binary" | grep -cE "$NETWORK_SYMBOLS" || true)"
+    [ "$found" = "0" ] || fail "$(basename "$binary") links $found network symbols; only Obadh Updater may"
+  done
+  found="$(nm -u "$UPDATER/Contents/MacOS/ObadhUpdater" | grep -cE "$NETWORK_SYMBOLS" || true)"
+  [ "$found" != "0" ] || fail "the network symbol check found nothing in Obadh Updater, so it is not working"
+  echo "    network: only Obadh Updater links it"
 }
 
 rm -rf "$DIST"; mkdir -p "$DIST"
@@ -90,6 +109,7 @@ if [ "$LOCAL" -eq 1 ]; then
   # copies behind, and it would be signed into the installer as a second payload.
   rm -rf "$APP/Contents/Helpers"
   VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INPUT_METHOD/Contents/Info.plist")"
+  check_network_boundary
 
   echo "==> building the installer package…"
   build_package
@@ -123,11 +143,15 @@ else
   cp -R "build/dd/Build/Products/Release/Obadh.app" "$INPUT_METHOD"
   rm -rf "$APP/Contents/Helpers"
   VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INPUT_METHOD/Contents/Info.plist")"
+  check_network_boundary
 
-  # Inside out: the input method first, since each layer seals what is inside it.
-  # It is notarized and stapled on its own, before the package wraps it, because it
-  # ends up installed on its own and has to carry its own ticket.
-  echo "==> signing the input method (hardened runtime, secure timestamp)…"
+  # Inside out, since each layer seals what is inside it: the updater, then the
+  # input method that carries it. The input method is notarized and stapled on its
+  # own, before the package wraps it, because it ends up installed on its own and
+  # has to carry its own ticket.
+  echo "==> signing Obadh Updater, then the input method (hardened runtime, secure timestamp)…"
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$UPDATER"
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$INPUT_METHOD"
   ditto -c -k --keepParent "$INPUT_METHOD" "$DIST/Obadh-input-method.zip"
@@ -152,7 +176,8 @@ fi
 echo "==> verifying signatures…"
 codesign --verify --strict --deep --verbose=1 "$APP"
 codesign --verify --strict --deep --verbose=1 "$INPUT_METHOD"
-for bundle in "$APP" "$INPUT_METHOD"; do
+codesign --verify --strict --verbose=1 "$UPDATER"
+for bundle in "$APP" "$INPUT_METHOD" "$UPDATER"; do
   [[ "$(codesign -dv "$bundle" 2>&1)" == *"(runtime)"* ]] \
     || fail "$(basename "$bundle") is not signed with the hardened runtime"
 done

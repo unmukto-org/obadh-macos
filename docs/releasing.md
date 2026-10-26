@@ -1,12 +1,14 @@
 # Releasing
 
-A release is one file, `Obadh.dmg`, attached to a GitHub Release on
-unmukto-org/obadh-macos. The disk image holds the installer, Install Obadh, which
-carries the input method and installs it when opened. The input method, the
-installer and the disk image are each signed with a Developer ID Application
-certificate, notarized by Apple, and stapled, so Gatekeeper accepts them on any
-Mac, online or not. macOS still asks once whether to open an app downloaded from
-the internet; that is its normal confirmation, not a warning.
+A release is two files attached to a GitHub Release on unmukto-org/obadh-macos.
+`Obadh.dmg` is what people download: it holds the installer, Install Obadh, which
+installs the input method when opened. `Obadh.pkg` is what Obadh Updater installs
+on Macs that already have Obadh: the same signed package the installer carries.
+Everything is signed with Developer ID certificates, and the input method, the
+package, the installer and the disk image are each notarized by Apple and stapled,
+so Gatekeeper accepts them on any Mac, online or not. macOS still asks once whether
+to open an app downloaded from the internet; that is its normal confirmation, not a
+warning.
 
 The file name never changes, so this link always serves the newest release and is
 the one the website uses:
@@ -18,7 +20,7 @@ Packaging also needs `python3`, for dmgbuild, which `package.sh` installs into
 
 Steps 1 and 2 are done once. Step 3 is every release.
 
-## 1. The Developer ID Application certificate
+## 1. The Developer ID certificates
 
 Only the account holder can create this certificate.
 
@@ -29,13 +31,15 @@ Only the account holder can create this certificate.
 4. On the right, select the team Nazmus Shakib Sayom, then click Manage
    Certificates….
 5. Click + at the bottom left of the sheet and choose Developer ID Application.
-6. Wait for it to appear in the list, then click Done.
+   Then click + again and choose Developer ID Installer, which signs the package.
+6. Wait for both to appear in the list, then click Done.
 
 Check it from Terminal:
 
     security find-identity -v -p codesigning
 
-One line should read `Developer ID Application: Nazmus Shakib Sayom (YRBZTPZS42)`.
+One line should read `Developer ID Application: Nazmus Shakib Sayom (YRBZTPZS42)`;
+`security find-identity -v` also lists `Developer ID Installer: Nazmus Shakib Sayom (YRBZTPZS42)`.
 
 Back it up. The private key exists only on this Mac, and Apple allows a small number
 of Developer ID certificates per account. In Keychain Access, open the login
@@ -74,17 +78,28 @@ An empty history with no error means it works.
 
        ./scripts/package.sh
 
-   This builds, signs, notarizes and staples the input method, then the installer
-   around it, then the disk image, and stops with Apple's log if any is rejected.
-   Notarization usually takes one to five minutes per file, three files in all. The result is `dist/Obadh.dmg`.
+   This builds, signs, notarizes and staples the input method with Obadh Updater
+   inside it, then the package, the installer and the disk image, and stops with
+   Apple's log if any is rejected. Notarization usually takes one to five minutes
+   per file, four files in all. It also stops if the input method or the installer
+   links any network symbol: only Obadh Updater may use the network. The results
+   are `dist/Obadh.dmg` and `dist/Obadh.pkg`.
 4. Try it on this Mac: open `dist/Obadh.dmg`, double-click Install Obadh, go
    through setup, and type something.
-5. Publish:
+5. Test the update to it: with the previous release installed, serve this one from
+   a local feed and install it through Obadh Updater, as
+   [updates.md](updates.md#testing-a-release-before-it-is-published) describes. A
+   release whose update has not been installed this way is not ready: an updater
+   that cannot install it strands everyone on the version before.
+6. Publish:
 
        ./scripts/publish.sh
 
-   It checks the disk image is notarized and built from the pushed `main`, then
-   asks before publishing the tag and GitHub Release. Pass a Markdown file as its argument to use it as the release notes.
+   It checks the disk image and the package are notarized and built from the pushed
+   `main`, then asks before publishing the tag and GitHub Release. Afterwards it
+   reads the release back from GitHub's API exactly as Obadh Updater will, and fails
+   unless it offers this version's package with the right digest. Pass a Markdown
+   file as its argument to use it as the release notes; Obadh Updater shows them.
 
 ## Testing without notarizing
 
