@@ -31,6 +31,7 @@ struct SettingsView: View {
     /// Shown next to Reset so the button is not blind. Autocorrect learns words
     /// silently, and this row is the only place that state is visible or undoable.
     @State private var learnedWordCount = 0
+    @State private var showingAcknowledgements = false
 
     var body: some View {
         // Labels only, no explanatory subtitles. Apple's own toggles in this pane
@@ -93,8 +94,15 @@ struct SettingsView: View {
                 // The one network request Obadh makes, said where it is switched off.
                 Text("Once a day, Obadh Updater asks GitHub for the newest release. Nothing you type is ever sent.")
             }
+
+            Section {
+                LabeledContent("Third-party software") {
+                    Button("Acknowledgements…") { showingAcknowledgements = true }
+                }
+            }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showingAcknowledgements) { AcknowledgementsView() }
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
         // Refreshed when the window becomes key, not only onAppear. The settings

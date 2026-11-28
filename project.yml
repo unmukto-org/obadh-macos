@@ -44,6 +44,10 @@ targets:
       - path: Resources/Assets.xcassets
       - path: Resources/MenuIcon.png
       - path: Resources/MenuIcon@2x.png
+      # Third-party licenses for the Acknowledgements sheet in Settings. Generated
+      # by scripts/generate-acknowledgements.py, with THIRD_PARTY_NOTICES.md.
+      - path: Resources/Acknowledgements.json
+        buildPhase: resources
       # Folder reference, so the ObadhModels/... subpaths the bridge looks up
       # survive into the bundle instead of being flattened.
       - path: Resources/ObadhModels
