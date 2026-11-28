@@ -38,6 +38,29 @@ final class CompositionSession {
     /// `LearnedWordStore`.
     private(set) var armedCorrection: String?
 
+    /// A word space committed that is not what was typed: an armed correction or a
+    /// promoted loanword. It is held as marked text, with its space, until the next
+    /// key, so that a backspace can still put back what was typed.
+    ///
+    /// Held rather than inserted because an input method cannot rewrite text once
+    /// it is committed: hosts ignore the replacement range (measured in TextEdit,
+    /// all three IMK paths). Text that is still marked is ours to replace, so the
+    /// undo is done before the commit instead of after it.
+    struct HeldWord: Equatable {
+        /// What space put in: the correction or the loanword.
+        let word: String
+        /// The deterministic transliteration of what was typed, which is what a
+        /// backspace restores.
+        let typed: String
+        /// The Roman behind it, for `isLearnable`.
+        let typedRoman: String
+
+        /// What the held marked text shows and what finalizing it inserts.
+        var inserted: String { word + " " }
+    }
+
+    private(set) var heldWord: HeldWord?
+
     init(
         engine: BanglaTypingEngine,
         candidateLimit: @escaping () -> Int = { ObadhPreferences.candidateCount }
@@ -157,6 +180,26 @@ final class CompositionSession {
         roman.removeLast()
         refreshDeterministic()
         return true
+    }
+
+    /// Space, when what it commits is not what was typed: holds the word instead of
+    /// committing it (see `HeldWord`) and resets the composition. Returns nil, and
+    /// changes nothing, when space would commit the typed word or one the user
+    /// chose themselves, which commit as usual.
+    func holdChangedWord() -> HeldWord? {
+        guard isActive, !deterministic.isEmpty,
+              let armed = armedCorrection, armed != deterministic,
+              selected == armed else { return nil }
+        let held = HeldWord(word: armed, typed: deterministic, typedRoman: roman)
+        clear()
+        heldWord = held
+        return held
+    }
+
+    /// Takes the held word, whether it is about to be inserted as it is or undone.
+    func takeHeldWord() -> HeldWord? {
+        defer { heldWord = nil }
+        return heldWord
     }
 
     /// Takes the text to insert and resets. Returns nil when nothing is composed.

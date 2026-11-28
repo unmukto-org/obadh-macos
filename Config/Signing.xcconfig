@@ -6,7 +6,7 @@ CODE_SIGN_STYLE = Automatic
 // Build identity — fallbacks for un-stamped builds (a plain Xcode GUI build with
 // no prior scripts/stamp-build.sh run). Generated BuildInfo.xcconfig, included
 // last, overrides these with real git-derived values.
-CURRENT_PROJECT_VERSION = 3
+CURRENT_PROJECT_VERSION = 4
 OBADH_GIT_SHA = local
 OBADH_BUILD_TIME = unstamped
 

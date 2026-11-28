@@ -54,3 +54,7 @@ xcodebuild -create-xcframework \
 
 echo "Built $OUTPUT"
 lipo -info "$UNIVERSAL_LIB"
+
+# The app lists every crate linked here (Settings > Acknowledgements and
+# THIRD_PARTY_NOTICES.md). Fail if the dependency set changed without them.
+python3 "$ROOT_DIR/scripts/generate-acknowledgements.py" --check

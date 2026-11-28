@@ -31,6 +31,7 @@ struct SettingsView: View {
     /// Shown next to Reset so the button is not blind. Autocorrect learns words
     /// silently, and this row is the only place that state is visible or undoable.
     @State private var learnedWordCount = 0
+    @State private var showingAcknowledgements = false
 
     var body: some View {
         // Labels only, no explanatory subtitles. Apple's own toggles in this pane
@@ -70,9 +71,9 @@ struct SettingsView: View {
             } header: {
                 Text("Autocorrect")
             } footer: {
-                // The one thing worth a line: it is the only way to refuse a
-                // correction, and nothing on screen would suggest it.
-                Text("Press the left arrow to keep your own spelling. Obadh learns that word and stops correcting it.")
+                // The one thing worth a line: how to refuse a correction, which
+                // nothing on screen would suggest.
+                Text("Press the left arrow before space, or backspace right after it, to keep your own spelling. Obadh learns that word and stops correcting it.")
             }
 
             Section {
@@ -93,8 +94,15 @@ struct SettingsView: View {
                 // The one network request Obadh makes, said where it is switched off.
                 Text("Once a day, Obadh Updater asks GitHub for the newest release. Nothing you type is ever sent.")
             }
+
+            Section {
+                LabeledContent("Third-party software") {
+                    Button("Acknowledgements…") { showingAcknowledgements = true }
+                }
+            }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showingAcknowledgements) { AcknowledgementsView() }
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
         // Refreshed when the window becomes key, not only onAppear. The settings

@@ -1,7 +1,7 @@
 //! Static-link shim for the Obadh engine's C ABI (macOS frontend).
 //!
 //! The engine (`obadh_engine`) owns and defines the entire FFI surface under its
-//! `cabi` feature — see the vendored `include/obadh.h` (ABI v2, 23 symbols). This
+//! `cabi` feature — see the vendored `include/obadh.h` (ABI v3, 25 symbols). This
 //! crate adds **nothing** to that surface; it exists only so the engine's
 //! `#[no_mangle]` C symbols land in a **staticlib** (`.a`) the macOS xcframework
 //! can bundle. The engine itself builds as `rlib`/`cdylib` only, so a downstream
@@ -22,7 +22,7 @@ use obadh_engine::cabi;
 /// if the engine's ABI grows, add the new symbols here so the frontend can link
 /// them (the count is asserted against the ABI version in a follow-up test).
 #[repr(transparent)]
-struct AbiSymbols([*const (); 23]);
+struct AbiSymbols([*const (); 25]);
 
 // SAFETY: the elements are code addresses that are never dereferenced or mutated;
 // the table is immutable and read by nothing. It is `Sync` trivially.
@@ -42,6 +42,8 @@ static KEEP_ALIVE: AbiSymbols = AbiSymbols([
     cabi::obadh_autocorrect_open as *const (),
     cabi::obadh_autocorrect_free as *const (),
     cabi::obadh_autocorrect_fingerprint as *const (),
+    cabi::obadh_autocorrect_load_transliteration as *const (),
+    cabi::obadh_autocorrect_transliteration_fingerprint as *const (),
     cabi::obadh_autocorrect_word_frequency as *const (),
     cabi::obadh_autocorrect_suggest_detailed as *const (),
     cabi::obadh_compose_suggestions as *const (),

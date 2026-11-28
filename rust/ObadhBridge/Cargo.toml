@@ -9,8 +9,8 @@ crate-type = ["staticlib"]
 
 [dependencies]
 # The FFI surface is the engine's own C ABI, exposed by its `cabi` feature
-# (header: include/obadh.h, ABI v2). This crate exists only to link that surface
+# (header: include/obadh.h, ABI v3). This crate exists only to link that surface
 # into a staticlib for the macOS xcframework — see src/lib.rs. Pinned to the
 # published engine version; the header is vendored from the resolved crate so it
 # can never drift from the linked engine (see scripts/build-rust-xcframework.sh).
-obadh_engine = { version = "0.9.5", features = ["cabi"] }
+obadh_engine = { version = "0.10.0", features = ["cabi"] }

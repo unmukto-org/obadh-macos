@@ -19,9 +19,11 @@ enum ObadhPreferences {
 
     static let defaultCandidateBarEnabled = true
     static let defaultCandidateCount = 5
-    /// Off. Auto-insert changes what a keystroke commits, which is not something to
-    /// turn on for someone without being asked.
-    static let defaultAutoInsertEnabled = false
+    /// On, as in obadh-ios. The learned transliteration channel (engine 0.10) made
+    /// confident corrections safe enough to be the default, the bar shows what space
+    /// will insert, and backspace right after it puts back what was typed. A stored
+    /// choice, including off, is kept.
+    static let defaultAutoInsertEnabled = true
 
     /// Against the real `bn.fst`, ranking past the fourth entry falls off into
     /// skeleton-vowel-drop noise, so a wider bar would only offer worse words.
