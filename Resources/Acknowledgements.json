@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "inputs": {
-  "rust/ObadhBridge/Cargo.toml": "e1a15db79d5fddd89fab9a1ef231afab5a80f6eaf65e479fe4163699ff66326e",
-  "rust/ObadhBridge/Cargo.lock": "f5d275dd0e59370be33e2ec9b47c58e28b87f3609bd448d82312a473a8c4f4c1"
+  "rust/ObadhBridge/Cargo.toml": "a4e1c68934ff3d383c8a7485bdd65ccb3f8332114525f9218ee1fb9445e69408",
+  "rust/ObadhBridge/Cargo.lock": "2e8a50386783125ed3ce243381626104a286dd315114ac44b915f39af80504ab"
  },
  "sections": [
   {
