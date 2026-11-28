@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ObadhBridge
 import Testing
 
 /// Resolves the test bundle, so the artifacts are found the same way the input
@@ -35,6 +36,26 @@ struct BundledArtifactTests {
     /// The same value is pinned in obadh-ios, which ships the identical artifact.
     @Test func autocorrectArtifactMatchesThePinnedFingerprint() {
         #expect(engine.autocorrectFingerprint() == 16_395_964_778_339_222_933)
+    }
+
+    /// The learned transliteration channel (`translit.bin`), loaded into the
+    /// autocorrect handle. Pinned for the same reason, to the value obadh-ios pins.
+    @Test func transliterationModelMatchesThePinnedFingerprint() {
+        #expect(engine.transliterationFingerprint() == 6_498_383_844_262_343_590,
+                "translit fingerprint \(engine.transliterationFingerprint())")
+    }
+
+    /// The linked engine and its C ABI. The bridge record layout (the confidence
+    /// field on every detailed record) depends on ABI v3.
+    @Test func linkedEngineVersionAndABI() {
+        #expect(obadh_abi_version() == 3)
+        let count = obadh_engine_version(nil, 0)
+        var bytes = [UInt8](repeating: 0, count: count)
+        let written = bytes.withUnsafeMutableBufferPointer {
+            obadh_engine_version($0.baseAddress, $0.count)
+        }
+        #expect(written == count)
+        #expect(String(bytes: bytes, encoding: .utf8) == "0.10.0")
     }
 
     /// The loanword lexicon has no engine fingerprint, so its bytes are pinned
@@ -120,15 +141,72 @@ struct AutoInsertGateAgainstRealArtifactsTests {
     /// The property that matters most: a word already spelled correctly is never
     /// replaced, however common one of its neighbours is. আমার sits next to আবার
     /// (frequency 91581) and must survive it.
-    @Test(arguments: ["ami", "amar", "bangla", "boi", "tumi", "kotha", "desh", "bhalo", "bondhu", "sundor"])
+    @Test(arguments: ["ami", "amar", "bangla", "boi", "tumi", "kotha", "desh", "bondhu", "sundor"])
     func leavesACorrectlySpelledWordAlone(roman: String) {
-        #expect(firedCorrection(for: roman) == nil)
+        #expect(firedCorrection(for: roman) == nil, "\(roman): \(describe(roman))")
     }
 
-    /// Known gap, pinned so it is visible rather than forgotten: banhla → বাংলা is a
-    /// two-cost qwerty key slip, above the repair ceiling, and waits on the engine's
-    /// cost calibration.
-    @Test func doesNotYetFixATwoCostKeySlip() {
-        #expect(firedCorrection(for: "banhla") == nil)
+    /// The one correctly spelled word on that list the learned channel does
+    /// rewrite, pinned so the change is visible. ভাল (frequency 7005) is a real
+    /// spelling, but the channel prefers the modern ভালো (116866) at confidence 915,
+    /// above the 900 floor; the frequency-ratio rule alone (17x, under 50x) would
+    /// have left it. obadh-ios applies the same gate, so it does the same.
+    @Test func theLearnedChannelPrefersTheModernSpellingOfBhalo() {
+        #expect(firedCorrection(for: "bhalo") == "ভালো", "\(describe("bhalo"))")
+    }
+
+    private func describe(_ roman: String) -> String {
+        let baseline = engine.transliterate(roman)
+        let records = engine.detailedCorrections(for: roman, limit: 6).map {
+            "\($0.text)/s\($0.source)/e\($0.editCost)/f\($0.frequency)/c\($0.confidence.map(String.init) ?? "-")"
+        }
+        return "baseline \(baseline) f\(engine.wordFrequency(baseline)); \(records)"
+    }
+
+    /// Casual spellings the rule-based channels missed, measured as the costliest
+    /// misses on the engine's open romanization benchmark. The learned channel
+    /// (source 12) offers them with enough confidence for space to insert them.
+    /// banhla was a pinned gap before the channel (a two-cost key slip, above the
+    /// repair ceiling); the channel fixes it.
+    @Test(arguments: [
+        ("valo", "ভালো"),
+        ("plz", "প্লিজ"),
+        ("jonno", "জন্য"),
+        ("bondu", "বন্ধু"),
+        ("banhla", "বাংলা"),
+        ("manus", "মানুষ"),
+    ])
+    func learnedChannelCorrectsCasualSpellings(roman: String, expected: String) {
+        let baseline = engine.transliterate(roman)
+        let detailed = engine.detailedCorrections(for: roman, limit: 8)
+        let top = detailed.first { $0.text != baseline }
+        #expect(top?.text == expected,
+                "\(roman): \(detailed.map { "\($0.text)/\($0.source)/\($0.confidence.map(String.init) ?? "-")" })")
+        #expect(top?.source == DetailedCorrection.Source.transliteration)
+        #expect(firedCorrection(for: roman) == expected)
+    }
+
+    /// Deliberate Obadh spellings (a capital after the first letter, digits,
+    /// symbols) never reach the learned channel, so they are never rewritten.
+    @Test(arguments: ["TrYak", "kSh", "praNer", "12", ","])
+    func deliberateInputNeverReachesTheLearnedChannel(roman: String) {
+        let detailed = engine.detailedCorrections(for: roman, limit: 8)
+        #expect(!detailed.contains { $0.source == DetailedCorrection.Source.transliteration })
+    }
+
+    /// A common word must never be overridden by any of its own candidates, the
+    /// learned channel's included.
+    @Test(arguments: ["amar", "tumi", "kemon", "bangla", "korchi", "ami"])
+    func gateHoldsForCommonBaselines(roman: String) {
+        let baseline = engine.transliterate(roman)
+        let baselineFrequency = engine.wordFrequency(baseline)
+        #expect(baselineFrequency > 0)
+        for candidate in engine.detailedCorrections(for: roman, limit: 5) where candidate.text != baseline {
+            #expect(!AutoInsertGate.shouldAutoInsert(
+                baselineFrequency: baselineFrequency,
+                correction: candidate,
+                isProtected: false
+            ), "\(roman): \(candidate.text)/\(candidate.source)/\(candidate.confidence.map(String.init) ?? "-")")
+        }
     }
 }

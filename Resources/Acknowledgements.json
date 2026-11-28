@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "inputs": {
-  "rust/ObadhBridge/Cargo.toml": "a9b918b0a7f335c148a6e5322bbc5c8faf337d48d47457d9770f3a2a14f795df",
-  "rust/ObadhBridge/Cargo.lock": "fc46065eb6ab3b1ad60fab0c20480b57ebf6e0dc1a7991637b555cd9acf5deb6"
+  "rust/ObadhBridge/Cargo.toml": "e1a15db79d5fddd89fab9a1ef231afab5a80f6eaf65e479fe4163699ff66326e",
+  "rust/ObadhBridge/Cargo.lock": "f5d275dd0e59370be33e2ec9b47c58e28b87f3609bd448d82312a473a8c4f4c1"
  },
  "sections": [
   {
@@ -134,7 +134,7 @@
     },
     {
      "name": "obadh_engine",
-     "version": "0.9.5",
+     "version": "0.10.0",
      "license": "MIT",
      "url": "https://github.com/nsssayom/obadh_engine",
      "note": "Bangla transliteration and autocorrect",

@@ -19,6 +19,8 @@ struct DetailedCorrection: Equatable {
         static let englishLoanwordFuzzy: UInt8 = 10
         /// Exact aliases use a separate client policy, not word-frequency gates.
         static let emoticonExact: UInt8 = 11
+        /// The learned roman to Bangla channel; carries a calibrated confidence.
+        static let transliteration: UInt8 = 12
     }
 
     let text: String
@@ -28,9 +30,12 @@ struct DetailedCorrection: Equatable {
     let romanRepairCost: UInt16?
     /// Lexicon frequency of the candidate word.
     let frequency: UInt64
+    /// Calibrated posterior in thousandths (0...1000) from channels that report
+    /// one (only the transliteration channel today); nil on the wire value 0xFFFF.
+    var confidence: UInt16? = nil
 }
 
-/// The client-owned auto-insert policy on the engine's 0.9.x primitives
+/// The client-owned auto-insert policy on the engine's primitives
 /// (`suggest_detailed` + `word_frequency`), per the settled architecture: the
 /// engine ships provenance, the client owns the decision.
 ///
@@ -39,14 +44,17 @@ struct DetailedCorrection: Equatable {
 ///    edit, diacritic, vowel-length, consonant-confusion, roman-repair,
 ///    loanword-exact) — completion/fuzzy channels and unknown codes never fire;
 ///  - its effective cost (Bangla edit + roman repair) is at most 1 — a genuine
-///    slip, not a rewrite (this is why banhla→বাংলা, repair cost 2, waits on the
-///    engine's Part 2 cost calibration);
+///    slip, not a rewrite (banhla→বাংলা, repair cost 2, fails this and is fixed by
+///    the learned channel instead);
 ///  - the correction is a real, common-enough word (frequency floor — drops
 ///    artifacts like ক্ষিতি f34 and দিনন f2);
 ///  - and the baseline either isn't a lexicon word at all, or is one so much
 ///    rarer than the correction that the user almost surely meant the common
 ///    word (the frequency-RATIO rule — what fixes manus→মানুষ and bondu→বন্ধু,
 ///    whose typed forms are themselves rare lexicon entries).
+///
+/// The learned transliteration channel (source 12, engine 0.10) is judged apart,
+/// on its calibrated confidence: see `transliterationConfidenceFloor`.
 enum AutoInsertGate {
     /// Channels that repair a typo rather than complete or guess a word.
     static let confidentSources: Set<UInt8> = [
@@ -107,12 +115,32 @@ enum AutoInsertGate {
         return Double(correction.frequency) >= rareBaselineRatio * Double(baselineFrequency)
     }
 
+    /// The learned channel fires on its own calibrated confidence instead of
+    /// edit costs. On the engine's open benchmark (dev split) 900 fixes 37 to 42%
+    /// of casually typed words for 0.4% wrong changes; 950 would miss ভালো (944)
+    /// and বন্ধু (891). Deliberate Obadh spellings (a capital after the first
+    /// letter, digits, symbols) never reach the channel. Same values as obadh-ios.
+    static let transliterationConfidenceFloor: UInt16 = 900
+    /// Below the floor, the learned channel must still prefer the word for the
+    /// frequency-ratio rule to apply to it.
+    static let transliterationRatioFloor: UInt16 = 500
+
     static func shouldAutoInsert(
         baselineFrequency: UInt64,
         correction: DetailedCorrection,
         isProtected: Bool
     ) -> Bool {
         guard !isProtected else { return false }
+        if correction.source == DetailedCorrection.Source.transliteration {
+            let confidence = correction.confidence ?? 0
+            if confidence >= transliterationConfidenceFloor { return true }
+            // Below the floor, the established rare-baseline rule still applies, so
+            // bondu (বন্দু 25 to বন্ধু 21081) keeps firing as it did before the channel.
+            return confidence >= transliterationRatioFloor
+                && baselineFrequency > 0
+                && correction.frequency >= correctionFrequencyFloor
+                && Double(correction.frequency) >= rareBaselineRatio * Double(baselineFrequency)
+        }
         guard confidentSources.contains(correction.source) else { return false }
         guard Int(correction.editCost) <= maxEditCost(for: correction.source) else { return false }
         guard Int(correction.romanRepairCost ?? 0) <= 1 else { return false }

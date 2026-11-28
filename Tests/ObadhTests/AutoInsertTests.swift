@@ -298,3 +298,60 @@ struct LoanwordPromotionTests {
         #expect(composed.armedCorrection == nil)
     }
 }
+
+/// The learned transliteration channel (source 12) is judged on its own calibrated
+/// confidence rather than edit costs, with the same thresholds as obadh-ios.
+struct TransliterationGateTests {
+    private func record(confidence: UInt16?, frequency: UInt64 = 21_081) -> DetailedCorrection {
+        DetailedCorrection(
+            text: "বন্ধু",
+            source: DetailedCorrection.Source.transliteration,
+            editCost: 0,
+            romanRepairCost: nil,
+            frequency: frequency,
+            confidence: confidence
+        )
+    }
+
+    @Test func firesAtTheConfidenceFloorWhateverTheBaseline() {
+        #expect(AutoInsertGate.shouldAutoInsert(baselineFrequency: 7_005, correction: record(confidence: 900), isProtected: false))
+        #expect(AutoInsertGate.shouldAutoInsert(baselineFrequency: 0, correction: record(confidence: 1000), isProtected: false))
+    }
+
+    /// Below the floor the rare-baseline rule applies, which is what keeps
+    /// bondu (বন্দু 25 to বন্ধু 21081) firing.
+    @Test func belowTheFloorFallsBackToTheRareBaselineRule() {
+        #expect(AutoInsertGate.shouldAutoInsert(baselineFrequency: 25, correction: record(confidence: 600), isProtected: false))
+        // Not rare enough.
+        #expect(!AutoInsertGate.shouldAutoInsert(baselineFrequency: 1_000, correction: record(confidence: 600), isProtected: false))
+        // The ratio rule needs a lexicon baseline; an unknown baseline is not enough.
+        #expect(!AutoInsertGate.shouldAutoInsert(baselineFrequency: 0, correction: record(confidence: 600), isProtected: false))
+        // The channel must still prefer the word.
+        #expect(!AutoInsertGate.shouldAutoInsert(baselineFrequency: 25, correction: record(confidence: 499), isProtected: false))
+        #expect(!AutoInsertGate.shouldAutoInsert(baselineFrequency: 25, correction: record(confidence: nil), isProtected: false))
+    }
+
+    @Test func neverFiresOnAProtectedWord() {
+        #expect(!AutoInsertGate.shouldAutoInsert(baselineFrequency: 0, correction: record(confidence: 1000), isProtected: true))
+    }
+
+    /// ABI v3 appends `[u16 confidence]` to every record, 0xFFFF meaning none.
+    @Test func parsesTheConfidenceField() {
+        func le16(_ value: UInt16) -> [UInt8] { [UInt8(value & 0xFF), UInt8(value >> 8)] }
+        func le32(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8((value >> (8 * $0)) & 0xFF) } }
+        func le64(_ value: UInt64) -> [UInt8] { (0..<8).map { UInt8((value >> (8 * UInt64($0))) & 0xFF) } }
+        func entry(_ text: String, source: UInt8, confidence: UInt16) -> [UInt8] {
+            let utf8 = Array(text.utf8)
+            return le32(UInt32(utf8.count)) + utf8 + [source] + le16(1) + le16(0xFFFF) + le64(42) + le16(confidence)
+        }
+        let bytes = le32(2) + entry("ভালো", source: 12, confidence: 944) + entry("ভাল", source: 1, confidence: 0xFFFF)
+        let parsed = ObadhBridgeClient.parseDetailedCorrections(bytes)
+        #expect(parsed.count == 2)
+        #expect(parsed.first?.text == "ভালো")
+        #expect(parsed.first?.confidence == 944)
+        #expect(parsed.first?.romanRepairCost == nil)
+        #expect(parsed.last?.source == 1)
+        #expect(parsed.last?.confidence == nil)
+        #expect(parsed.last?.frequency == 42)
+    }
+}

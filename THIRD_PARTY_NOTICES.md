@@ -17,7 +17,7 @@ Obadh for macOS builds on the components below, each under its own license. This
 | [libc](https://github.com/rust-lang/libc) | 0.2.189 | MIT OR Apache-2.0 | Rust crate in the engine bridge |
 | [memchr](https://github.com/BurntSushi/memchr) | 2.8.3 | Unlicense OR MIT | Rust crate in the engine bridge |
 | [memmap2](https://github.com/RazrFalcon/memmap2-rs) | 0.9.11 | MIT OR Apache-2.0 | Rust crate in the engine bridge |
-| [obadh_engine](https://github.com/nsssayom/obadh_engine) | 0.9.5 | MIT | Bangla transliteration and autocorrect |
+| [obadh_engine](https://github.com/nsssayom/obadh_engine) | 0.10.0 | MIT | Bangla transliteration and autocorrect |
 | [Rust standard library](https://github.com/rust-lang/rust) |  | MIT OR Apache-2.0 | Linked into the engine bridge by the Rust compiler |
 | [serde](https://github.com/serde-rs/serde) | 1.0.229 | MIT OR Apache-2.0 | Rust crate in the engine bridge |
 | [serde_core](https://github.com/serde-rs/serde) | 1.0.229 | MIT OR Apache-2.0 | Rust crate in the engine bridge |
@@ -989,7 +989,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### Text 16
 
-Covers: obadh_engine 0.9.5.
+Covers: obadh_engine 0.10.0.
 
 ```text
 MIT License
