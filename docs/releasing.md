@@ -100,6 +100,8 @@ An empty history with no error means it works.
    reads the release back from GitHub's API exactly as Obadh Updater will, and fails
    unless it offers this version's package with the right digest. Pass a Markdown
    file as its argument to use it as the release notes; Obadh Updater shows them.
+   Each version's notes are kept in `docs/release-notes/`, for example
+   `./scripts/publish.sh docs/release-notes/1.2.md`.
 
 ## Testing without notarizing
 
