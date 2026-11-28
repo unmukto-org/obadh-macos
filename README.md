@@ -229,3 +229,8 @@ Config/               signing configuration and entitlements
 ```
 
 Run the tests with `xcodebuild -scheme Obadh test`.
+
+## License
+
+Mozilla Public License 2.0 ([LICENSE](LICENSE)). Third-party components keep
+their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
