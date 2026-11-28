@@ -135,8 +135,14 @@ else
   PKG_IDENTITY="$(security find-identity -v \
     | awk -F'"' -v team="($TEAM_ID)" '/Developer ID Installer/ && index($2, team) {print $2; exit}')"
   [ -n "$PKG_IDENTITY" ] || fail "no 'Developer ID Installer' certificate for team $TEAM_ID. See docs/releasing.md, step 1."
-  xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1 \
-    || fail "no notarytool credential named '$PROFILE'. See docs/releasing.md, step 2."
+  if ! NOTARY_CHECK="$(xcrun notarytool history --keychain-profile "$PROFILE" 2>&1)"; then
+    case "$NOTARY_CHECK" in
+      *"agreement is missing or has expired"*)
+        fail "Apple requires the account holder to accept an updated agreement at developer.apple.com before notarizing." ;;
+      *)
+        fail "notarytool could not use the credential '$PROFILE' ($NOTARY_CHECK). See docs/releasing.md, step 2." ;;
+    esac
+  fi
   [ -z "$(git status --porcelain)" ] || fail "the working tree has uncommitted changes; a release is built from a commit"
   echo "Signing as: $IDENTITY"
 
