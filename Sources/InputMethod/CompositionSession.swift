@@ -312,6 +312,7 @@ final class CompositionSession {
         }
 
         guard allowsTypoCorrection else { return }
+        guard AutoInsertGate.allowsCorrection(ofTyped: roman) else { return }
         guard let top = corrections.first(where: { $0.text != baseline }) else { return }
         guard AutoInsertGate.shouldAutoInsert(
             baselineFrequency: baselineFrequency,

@@ -44,6 +44,27 @@ struct AutoInsertArmingTests {
         return session
     }
 
+    /// `a` is আ and `ab` is আব as typed; a confident correction still arms
+    /// nothing until the third letter.
+    @Test(arguments: [("a", "আ", "এ", false), ("ab", "আব", "এবং", false), ("abr", "আবর", "আবার", true)])
+    func neverArmsAOneOrTwoLetterWord(roman: String, baseline: String, correction: String, arms: Bool) {
+        let engine = FakeEngine()
+        engine.transliterations = [roman: baseline]
+        let session = CompositionSession(engine: engine, candidateLimit: { 5 })
+        for character in roman { session.append(character) }
+        session.mergeCandidates([baseline, correction], generation: session.generation)
+        session.applyCorrections(
+            baselineFrequency: 0,
+            corrections: [DetailedCorrection(
+                text: correction, source: DetailedCorrection.Source.transliteration,
+                editCost: 0, romanRepairCost: nil, frequency: 50_000, confidence: 990
+            )],
+            allowsTypoCorrection: true,
+            isProtected: { _ in false }
+        )
+        #expect(session.armedCorrection == (arms ? correction : nil))
+    }
+
     @Test func highlightsTheCorrectionSoTheBarShowsWhatSpaceWillInsert() {
         let session = armedSession()
         #expect(session.selected == "মানুষ")
