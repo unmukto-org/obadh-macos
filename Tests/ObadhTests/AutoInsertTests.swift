@@ -44,9 +44,9 @@ struct AutoInsertArmingTests {
         return session
     }
 
-    /// `a` is আ and `ab` is আব as typed; a confident correction still arms
-    /// nothing until the third letter.
-    @Test(arguments: [("a", "আ", "এ", false), ("ab", "আব", "এবং", false), ("abr", "আবর", "আবার", true)])
+    /// `a` is আ and `ab` is আব as typed, and `Nar` is ণার on purpose; a
+    /// confident correction arms nothing for them.
+    @Test(arguments: [("a", "আ", "এ", false), ("ab", "আব", "এবং", false), ("abr", "আবর", "আবার", true), ("Nar", "ণার", "নার", false)])
     func neverArmsAOneOrTwoLetterWord(roman: String, baseline: String, correction: String, arms: Bool) {
         let engine = FakeEngine()
         engine.transliterations = [roman: baseline]
