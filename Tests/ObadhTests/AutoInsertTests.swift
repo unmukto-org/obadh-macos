@@ -138,6 +138,35 @@ struct AutoInsertArmingTests {
         #expect(session.armedCorrection == nil)
     }
 
+    /// Space on an armed correction holds it, so backspace can still restore the
+    /// typed word.
+    @Test func spaceHoldsAnArmedCorrection() {
+        let session = armedSession()
+        let held = session.holdChangedWord()
+        #expect(held == CompositionSession.HeldWord(word: "মানুষ", typed: "মানুস", typedRoman: "manus"))
+        #expect(held?.inserted == "মানুষ ")
+        #expect(!session.isActive)
+        #expect(session.heldWord == held)
+        #expect(session.takeHeldWord() == held)
+        #expect(session.heldWord == nil)
+    }
+
+    /// Taking the correction back with the arrow keys is a choice, and a choice
+    /// commits at once.
+    @Test func aWordTheUserChoseIsNotHeld() {
+        let session = armedSession()
+        session.moveSelection(by: -1)
+        #expect(session.holdChangedWord() == nil)
+        #expect(session.isActive)
+        #expect(session.takeCommit() == "মানুস")
+    }
+
+    @Test func nothingIsHeldWithoutAnArmedCorrection() {
+        let session = armedSession(isProtected: { $0 == "মানুস" })
+        #expect(session.holdChangedWord() == nil)
+        #expect(session.heldWord == nil)
+    }
+
     @Test func theNextKeystrokeDisarms() {
         let session = armedSession()
         #expect(session.armedCorrection != nil)
@@ -244,6 +273,13 @@ struct LoanwordPromotionTests {
         let bar = session().candidates
         #expect(bar.first == "স্কুল")
         #expect(bar.dropFirst().first == "school")
+    }
+
+    /// A promoted loanword is a changed word too, so space holds it.
+    @Test func spaceHoldsThePromotedLoanword() {
+        let held = session().holdChangedWord()
+        #expect(held?.word == "স্কুল")
+        #expect(held?.typed == "সছঅল")
     }
 
     @Test func spaceInsertsTheBangla() {

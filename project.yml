@@ -131,11 +131,14 @@ targets:
       - path: Tests/ObadhTests
       # The logic under test, compiled in directly: the input method is an
       # application target, so there is no framework to import from.
-      - path: Sources/CandidateWindow/CandidatePlacement.swift
-      - path: Sources/CandidateWindow/CandidateSelection.swift
+      - path: Sources/CandidateWindow
       - path: Sources/InputMethod/CompositionSession.swift
-      - path: Sources/Settings/ObadhPreferences.swift
-      - path: Sources/Settings/LearnedWordStore.swift
+      # The controller itself, driven through a fake IMK client, and what it
+      # reaches: the bar, the settings window and the updater launcher.
+      - path: Sources/InputMethod/ObadhInputController.swift
+      - path: Sources/InputMethod/CaretAnchor.swift
+      - path: Sources/InputMethod/UpdaterLauncher.swift
+      - path: Sources/Settings
       - path: Sources/Engine/ObadhBridgeClient.swift
       - path: Sources/Engine/BanglaTypingEngine.swift
       - path: Sources/Engine/AutoInsertGate.swift

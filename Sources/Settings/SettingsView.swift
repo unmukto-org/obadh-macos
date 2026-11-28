@@ -71,9 +71,9 @@ struct SettingsView: View {
             } header: {
                 Text("Autocorrect")
             } footer: {
-                // The one thing worth a line: it is the only way to refuse a
-                // correction, and nothing on screen would suggest it.
-                Text("Press the left arrow to keep your own spelling. Obadh learns that word and stops correcting it.")
+                // The one thing worth a line: how to refuse a correction, which
+                // nothing on screen would suggest.
+                Text("Press the left arrow before space, or backspace right after it, to keep your own spelling. Obadh learns that word and stops correcting it.")
             }
 
             Section {

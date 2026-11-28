@@ -26,8 +26,7 @@ struct LoanwordIntegrationTests {
         session.applyCorrections(
             baselineFrequency: engine.wordFrequency(session.baseline),
             corrections: engine.detailedCorrections(for: roman, limit: session.fetchLimit),
-            // As it is with autocorrect off, which is the default: the loanword is
-            // still offered.
+            // As it is with autocorrect turned off: the loanword is still offered.
             allowsTypoCorrection: false,
             isProtected: { _ in false }
         )

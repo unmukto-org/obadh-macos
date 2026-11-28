@@ -111,6 +111,18 @@ final class ObadhInputController: IMKInputController {
         guard let event, event.type == .keyDown,
               let client = sender as? IMKTextInput else { return false }
 
+        // A word space changed is still held as marked text (see `HeldWord`). A
+        // plain backspace puts back what was typed; any other key keeps the word
+        // and then does what it always does.
+        if session.heldWord != nil {
+            if event.keyCode == 51,
+               event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                undoHeldWord(client)
+                return true
+            }
+            releaseHeldWord(into: client)
+        }
+
         // Control-N / Control-P step through candidates, as they do in the system
         // input methods. Checked before the shortcut flush below, which every other
         // Command/Control combo takes.
@@ -168,6 +180,7 @@ final class ObadhInputController: IMKInputController {
 
         case 49, 36, 76: // space, return, keypad-enter
             guard session.isActive else { return false }
+            if event.keyCode == 49, holdChangedWord(client) { return true }
             commit(into: client, trailing: event.keyCode == 49 ? " " : "\n")
             return true
 
@@ -230,17 +243,20 @@ final class ObadhInputController: IMKInputController {
         // candidate: the inline preview is what the engine produces, and the bar is
         // where the alternatives live. (Or the Roman, when the word would begin with
         // a combining mark; see `markedText`.)
-        let bangla = session.markedText
-        guard !bangla.isEmpty else {
+        mark(session.markedText, in: client)
+    }
+
+    private func mark(_ text: String, in client: IMKTextInput) {
+        guard !text.isEmpty else {
             client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
             return
         }
-        let marked = NSAttributedString(string: bangla, attributes: [
+        let marked = NSAttributedString(string: text, attributes: [
             .underlineStyle: NSUnderlineStyle.single.rawValue
         ])
         client.setMarkedText(
             marked,
-            selectionRange: NSRange(location: bangla.utf16.count, length: 0),
+            selectionRange: NSRange(location: text.utf16.count, length: 0),
             replacementRange: notFound
         )
     }
@@ -256,6 +272,8 @@ final class ObadhInputController: IMKInputController {
     }
 
     private func commit(into client: IMKTextInput, trailing: String = "") {
+        // A held word goes in first, so a focus change or a shortcut never loses it.
+        releaseHeldWord(into: client)
         let typed = session.baseline
         let wasArmed = session.armedCorrection != nil
         // What they typed in Roman, so committing it as itself (the English behind a
@@ -276,14 +294,47 @@ final class ObadhInputController: IMKInputController {
 
         // Letting a correction stand teaches nothing, but choosing your own spelling
         // back over one that was offered is the strong signal: it is the user saying
-        // "no, I meant this". There is no after-the-fact undo to carry that signal
-        // instead, so the arrow keys are where word protection is earned.
+        // "no, I meant this". The arrow keys before space are one place word
+        // protection is earned; backspace on a held word is the other.
         if CompositionSession.isLearnable(committed, typedRoman: typedRoman) {
             learn(committed, keep: wasArmed && committed == typed)
         }
         CandidateWindowController.shared.endComposition(owner: self)
     }
 
+
+    // MARK: Held word
+
+    /// Space on a word auto-insert changed: show it, with its space, as marked text
+    /// rather than committing it, so the next backspace can still take it back.
+    /// False when space should commit as usual.
+    private func holdChangedWord(_ client: IMKTextInput) -> Bool {
+        guard let held = session.holdChangedWord() else { return false }
+        mark(held.inserted, in: client)
+        CandidateWindowController.shared.endComposition(owner: self)
+        return true
+    }
+
+    /// The user kept the word: insert it, with its space, as an ordinary commit.
+    private func releaseHeldWord(into client: IMKTextInput) {
+        guard let held = session.takeHeldWord() else { return }
+        client.insertText(held.inserted, replacementRange: notFound)
+        if CompositionSession.isLearnable(held.word, typedRoman: held.typedRoman) {
+            learn(held.word, keep: false)
+        }
+    }
+
+    /// Backspace right after space changed a word: what was typed goes in instead,
+    /// without the space, as a native undo leaves it, and that spelling is kept from
+    /// auto-insert from now on. Only this first backspace undoes; the next one is
+    /// the host's.
+    private func undoHeldWord(_ client: IMKTextInput) {
+        guard let held = session.takeHeldWord() else { return }
+        client.insertText(held.typed, replacementRange: notFound)
+        if CompositionSession.isLearnable(held.typed, typedRoman: held.typedRoman) {
+            learn(held.typed, keep: true)
+        }
+    }
 
     /// Record that the user meant this word, so auto-insert stops correcting it.
     ///

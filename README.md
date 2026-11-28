@@ -107,8 +107,16 @@ The input source's menu in the menu bar has one item, Settings, which opens a pa
 for turning the bar on and off and for how many suggestions it shows. Settings are
 stored in `UserDefaults` and read on the next keystroke.
 
-Autocorrect covers typo correction only. The English words offered as their Bangla
-spelling come with the bar itself.
+Autocorrect covers typo correction only, and is on unless turned off (it needs the
+bar, which is what shows a correction before space inserts it). The English words
+offered as their Bangla spelling come with the bar itself.
+
+When space inserts a word that is not what was typed (a correction or an English
+word's Bangla spelling), the word and its space stay underlined until the next key.
+A backspace then puts back what was typed and keeps that spelling from autocorrect
+from then on; any other key keeps the word. This is held rather than committed
+because an input method cannot rewrite text once it is committed: hosts ignore the
+replacement range.
 
 The pane says "suggestions" where the code and the engine say "candidates", and
 its Autocorrect section covers only part of what the engine calls autocorrect.
