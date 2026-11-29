@@ -96,7 +96,7 @@ struct SettingsView: View {
                 Text("Updates")
             } footer: {
                 // The one network request Obadh makes, said where it is switched off.
-                Text("Once a day, Obadh Updater asks GitHub for the newest release. Nothing you type is ever sent.")
+                Text("Once a day, Obadh Updater asks GitHub for the newest release. Nothing you type or say is ever sent.")
             }
 
             Section {

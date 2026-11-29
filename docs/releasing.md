@@ -82,10 +82,18 @@ An empty history with no error means it works.
    inside it, then the package, the installer and the disk image, and stops with
    Apple's log if any is rejected. Notarization usually takes one to five minutes
    per file, four files in all. It also stops if the input method or the installer
-   links any network symbol: only Obadh Updater may use the network. The results
-   are `dist/Obadh.dmg` and `dist/Obadh.pkg`.
+   links any network symbol: only Obadh Updater may use the network. And it stops
+   unless the input method, and only the input method, carries the microphone
+   entitlement, and the speech model in the built bundle matches its manifest. The
+   results are `dist/Obadh.dmg` and `dist/Obadh.pkg`.
+
+   The speech runtime, `Frameworks/SherpaOnnxC.xcframework`, is not in the
+   repository. `./scripts/bootstrap.sh` builds it (or
+   `./scripts/build-sherpa-onnx.sh` alone); a checkout that has never run it cannot
+   build.
 4. Try it on this Mac: open `dist/Obadh.dmg`, double-click Install Obadh, go
-   through setup, and type something.
+   through setup, and type something. For a release that touches voice typing, go
+   through [the checks on an installed build](voice-typing.md#checks-on-an-installed-build).
 5. Test the update to it: with the previous release installed, serve this one from
    a local feed and install it through Obadh Updater, as
    [updates.md](updates.md#testing-a-release-before-it-is-published) describes. A

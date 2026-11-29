@@ -14,6 +14,7 @@ and auto-insert logic, so the two apps behave the same way against the engine.
 - macOS 15 or later
 - Xcode, full install (`xcodebuild -create-xcframework` needs it)
 - XcodeGen (`brew install xcodegen`)
+- CMake (`brew install cmake`), to build the speech runtime
 - Rust, via rustup (the build script adds the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets)
 
 ## Build
@@ -26,7 +27,9 @@ open Obadh.xcodeproj
 
 `bootstrap.sh` compiles the engine's C ABI into a universal
 `Frameworks/ObadhBridge.xcframework`, vendors its header from the resolved crate,
-and runs `xcodegen generate`. For signing, copy
+builds sherpa-onnx from source into `Frameworks/SherpaOnnxC.xcframework` for voice
+typing (a few minutes the first time), checks the bundled speech model against its
+manifest, and runs `xcodegen generate`. For signing, copy
 `Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig` and set
 `DEVELOPMENT_TEAM`.
 
@@ -118,6 +121,30 @@ from then on; any other key keeps the word. This is held rather than committed
 because an input method cannot rewrite text once it is committed: hosts ignore the
 replacement range.
 
+## Voice typing
+
+From 1.2 Obadh can type what is spoken, in Bangla, with a speech model that runs
+on the Mac. It is off until turned on in Settings. Then, while Obadh is the
+selected input source, hold Right Option to talk, or press ⌃⌥V to start and again
+to stop. Both shortcuts can be changed in Settings; the recorder refuses any that
+macOS, a text field, an app menu or the other voice shortcut already uses, and a
+shortcut that something takes later is paused and reported there, not changed.
+
+Words are inserted as the recognizer settles on them, and the word still forming
+is underlined, like a word being typed. An indicator by the caret shows that the
+microphone is on.
+
+The microphone opens only for a dictation, on a shortcut the user pressed. Audio is
+held in memory while it is recognized and then zeroed; it is never saved or sent,
+and the input method links no network code. macOS asks for the microphone the
+first time a voice shortcut is used, on behalf of the input method.
+
+It works only while Obadh is active because that needs no permission beyond the
+microphone and cannot take a shortcut from another app.
+[docs/voice-typing.md](docs/voice-typing.md) has that trade, the defaults, the
+conflict rules, the model, the measurements, and the checks to run on an installed
+build.
+
 The pane says "suggestions" where the code and the engine say "candidates", and
 its Autocorrect section covers only part of what the engine calls autocorrect.
 Both differences are deliberate. [docs/vocabulary.md](docs/vocabulary.md) is the
@@ -202,7 +229,7 @@ certificates and a notarytool credential.
 From 1.1, Obadh updates itself from GitHub Releases, with no server of its own.
 Obadh Updater, a separate app inside the input method's bundle, checks once a day
 while Obadh is in use. It is the only part of Obadh that uses the network: the
-input method never opens a connection, and `scripts/package.sh` fails a release
+input method never opens a connection, with voice typing or without, and `scripts/package.sh` fails a release
 whose input method or installer binary links any network symbol. A package is
 installed only once it is verified, again as root on a root-owned copy, as
 notarized, signed by this team, our package at our install location, and newer
@@ -219,11 +246,13 @@ Sources/Settings/     the menu-bar settings pane and the preferences it reads
 Sources/Installer/    the installer app: first-run setup and the privileged install
 Sources/Updater/      Obadh Updater: the only code that uses the network
 Sources/Distribution/ brand views and the admin prompt, for the installer and updater
-Sources/Shared/       input-source registration, release identity and versions
+Sources/Shared/       input-source registration, release identity and versions, voice shortcuts
 Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
-Resources/            app icon, branding, menu-bar icon, and the autocorrect lexicon
+Sources/Voice/        voice typing: shortcuts, the dictation, capture, the indicator
+Sources/Voice/Shared/ recognition pipeline and transcript logic shared with obadh-ios
+Resources/            app icon, branding, menu-bar icon, the autocorrect lexicon, the speech model
 Tests/ObadhTests/     placement, composition, and bundled-artifact tests
-docs/                 vocabulary mapping, how updates work, and how to release
+docs/                 vocabulary mapping, voice typing, how updates work, and how to release
 scripts/              build, install, packaging, and publishing
 Config/               signing configuration and entitlements
 ```
