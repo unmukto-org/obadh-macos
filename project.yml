@@ -113,6 +113,7 @@ targets:
       - path: Sources/Updater
       - path: Sources/Shared
       - path: Sources/Distribution
+      - path: Sources/Tutorial/BrandColors.swift
       - path: Resources/Assets.xcassets
     settings:
       base:
@@ -135,6 +136,8 @@ targets:
       - path: Sources/Installer
       - path: Sources/Shared
       - path: Sources/Distribution
+      # The voice typing tutorial, which the input method shows too.
+      - path: Sources/Tutorial
       - path: Resources/Assets.xcassets
     settings:
       base:
@@ -177,6 +180,8 @@ targets:
       - path: Sources/Shared/VoiceShortcutValidator.swift
       - path: Sources/Shared/VoiceSettings.swift
       - path: Sources/Shared/VoiceTutorialCopy.swift
+      - path: Sources/Shared/BrandPalette.swift
+      - path: Sources/Tutorial
       # Updates: everything that decides what may be installed.
       - path: Sources/Shared/ReleaseIdentity.swift
       - path: Sources/Shared/ReleaseVersion.swift

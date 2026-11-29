@@ -1,29 +1,12 @@
 import SwiftUI
 
-// The icon's palette, reused so the app and the mark read as one thing.
-// Gradient #16506F → #3CBFBC on #1E2124 charcoal.
+// The icon's palette, reused so the app and the mark read as one thing. The
+// colours themselves are in Sources/Tutorial/BrandColors.swift, over the numbers
+// in `BrandPalette`, where the input method can reach them too.
 //
 // Ported from obadh-ios so first run looks the same on both. Only the platform
 // types differ (NSFont for UIFont); the values are shared, and Kohinoor Bangla
 // ships on macOS as well, so the Bangla scale carries over unchanged.
-extension Color {
-    static let obadhDeep = Color(hex: 0x16506F)
-    static let obadhTeal = Color(hex: 0x3CBFBC)
-    static let obadhTealLight = Color(hex: 0x7FE3DF)
-    static let obadhCharcoal = Color(hex: 0x1E2124)
-    static let obadhCharcoalDeep = Color(hex: 0x15181A)
-    static let obadhPaper = Color(hex: 0xF3F5F6)
-    static let obadhPaperWarm = Color(hex: 0xFFFFFF)
-
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
-    }
-}
 
 enum BrandGradient {
     /// Runs light-to-dark on paper and dark-to-light on charcoal, so the wordmark

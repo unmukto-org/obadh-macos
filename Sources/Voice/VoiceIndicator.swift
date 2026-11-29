@@ -5,7 +5,9 @@ import Cocoa
 /// One small panel, the same kind as the candidate bar and for the same reason:
 /// the input method can never be activated, and nothing it shows may take a
 /// keystroke from the app being typed into. While listening it shows a microphone
-/// and a level meter that moves with the voice; otherwise a short line of text.
+/// and a level meter that moves with the voice, in Obadh's own accent; otherwise a
+/// short line of text. A problem is orange, with a struck-through microphone or a
+/// lock, so it is told from listening by shape as well as colour.
 /// macOS adds its own orange microphone dot in the menu bar, which this does not
 /// replace.
 ///
@@ -184,7 +186,9 @@ final class VoiceIndicatorView: NSView {
 
     private var tint: NSColor {
         switch state {
-        case .listening: .systemRed
+        // Obadh's accent, not red: red by a caret reads as an error, and macOS
+        // already shows its own orange dot for the live microphone.
+        case .listening: BrandPalette.accent
         case .notice(let notice) where notice.isProblem: .systemOrange
         default: .secondaryLabelColor
         }
@@ -201,6 +205,12 @@ final class VoiceIndicatorView: NSView {
     }
 
     override var isFlipped: Bool { false }
+
+    // The accent is one colour in light and another in dark.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     override var intrinsicContentSize: NSSize { fittingSize }
 
