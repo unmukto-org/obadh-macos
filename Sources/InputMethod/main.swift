@@ -16,6 +16,11 @@ import InputMethodKit
 let isInstalledCopy =
     Bundle.main.bundleURL.resolvingSymlinksInPath().path == "/Library/Input Methods/Obadh.app"
 
+// `--voice-benchmark <folder>`: times the speech recognizer on audio files and
+// exits. Before the installed-copy check on purpose, so a build can be measured
+// without installing it; it never starts the input method server.
+VoiceBenchmark.runIfRequested()
+
 // `--register`: tells Text Input Services about this bundle. Used by
 // scripts/install-local.sh, which installs the bundle itself.
 if CommandLine.arguments.contains("--register") {

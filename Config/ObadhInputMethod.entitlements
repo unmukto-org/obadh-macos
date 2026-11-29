@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The input method only. Not sandboxed, for the reason given in
+	     Obadh.entitlements. Under the hardened runtime the microphone needs this
+	     entitlement as well as the user's permission; without it macOS refuses the
+	     microphone without ever asking. Voice typing is the only use. The installer
+	     and Obadh Updater are signed with Obadh.entitlements and cannot record. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>

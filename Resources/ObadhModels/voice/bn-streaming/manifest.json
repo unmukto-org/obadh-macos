@@ -1,0 +1,13 @@
+{
+  "id": "bn-zipformer2-small-streaming-0.60-int8",
+  "runtime": "sherpa-onnx-transducer",
+  "modelType": "zipformer2",
+  "source": "alphacep/vosk-model-small-streaming-bn 0.60, revision 501097ae5257e5859d7956b50e4ba53a3f2be106",
+  "license": "Apache-2.0",
+  "files": [
+    {"role": "encoder", "path": "encoder.int8.onnx", "size": 26214060, "sha256": "8457d3a60b2baf0cf98079f3480ef7f192f62b0f7c6312dd181f9cf36869449a"},
+    {"role": "decoder", "path": "decoder.onnx", "size": 2093080, "sha256": "fc03e8ca154593b95748198a56de115d4e6048d97c41692f93dfefb05f3693b4"},
+    {"role": "joiner", "path": "joiner.int8.onnx", "size": 259417, "sha256": "2b2a22fbe5b79b0c900541f10cff1ac5518bd210e4c127cd647a31d8b286e25d"},
+    {"role": "tokens", "path": "tokens.txt", "size": 6252, "sha256": "6f3a4d64d7da07e7dd7f3fd679e07607be3ec149d1b807726dbb8bbcc80a9fe1"}
+  ]
+}

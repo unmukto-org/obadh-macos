@@ -58,15 +58,43 @@ targets:
         PRODUCT_NAME: Obadh
         PRODUCT_BUNDLE_IDENTIFIER: org.unmukto.inputmethod.obadh
         INFOPLIST_FILE: Sources/InputMethod/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Config/Obadh.entitlements
+        # Its own entitlements: the input method is the only bundle that may use
+        # the microphone (voice typing).
+        CODE_SIGN_ENTITLEMENTS: Config/ObadhInputMethod.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        # The speech runtime (ONNX Runtime, statically linked) brings some 17 MB of
+        # local symbol names into the universal binary. A release strips them; the
+        # dSYM beside the build keeps them for reading a crash report.
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: non-global
     configFiles:
       Debug: Config/Signing.xcconfig
       Release: Config/Signing.xcconfig
+    preBuildScripts:
+      # The speech model is bundled, not downloaded, so a wrong or damaged file
+      # would ship. Every build checks it against its manifest.
+      - name: Verify the voice model
+        script: '"$SRCROOT/scripts/verify-voice-model.sh" "$DERIVED_FILE_DIR/voice-model.verified"'
+        inputFiles:
+          - $(SRCROOT)/scripts/verify-voice-model.sh
+          - $(SRCROOT)/Resources/ObadhModels/voice/bn-streaming/manifest.json
+          - $(SRCROOT)/Resources/ObadhModels/voice/bn-streaming/encoder.int8.onnx
+          - $(SRCROOT)/Resources/ObadhModels/voice/bn-streaming/decoder.onnx
+          - $(SRCROOT)/Resources/ObadhModels/voice/bn-streaming/joiner.int8.onnx
+          - $(SRCROOT)/Resources/ObadhModels/voice/bn-streaming/tokens.txt
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/voice-model.verified
     dependencies:
       # Static-library xcframework (the engine's C ABI). Linked, not embedded.
       # Build it first: ./scripts/build-rust-xcframework.sh
       - framework: Frameworks/ObadhBridge.xcframework
+        embed: false
+      # Static-library xcframework (sherpa-onnx's C API with ONNX Runtime, for voice
+      # typing). Linked, not embedded. Build it first: ./scripts/build-sherpa-onnx.sh
+      - framework: Frameworks/SherpaOnnxC.xcframework
         embed: false
       # Obadh Updater, in Contents/Helpers, so it is installed, updated and removed
       # with the input method and lives where only root can change it.
@@ -142,6 +170,9 @@ targets:
       - path: Sources/Engine/ObadhBridgeClient.swift
       - path: Sources/Engine/BanglaTypingEngine.swift
       - path: Sources/Engine/AutoInsertGate.swift
+      # Voice typing: the recognition pipeline, which the tests run against the
+      # bundled model from audio files.
+      - path: Sources/Voice
       # Updates: everything that decides what may be installed.
       - path: Sources/Shared/ReleaseIdentity.swift
       - path: Sources/Shared/ReleaseVersion.swift
@@ -170,4 +201,6 @@ targets:
       Release: Config/Signing.xcconfig
     dependencies:
       - framework: Frameworks/ObadhBridge.xcframework
+        embed: false
+      - framework: Frameworks/SherpaOnnxC.xcframework
         embed: false

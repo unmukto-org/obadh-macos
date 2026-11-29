@@ -1,0 +1,12 @@
+Bangla streaming speech model for Obadh voice typing.
+
+Source: vosk-model-small-streaming-bn 0.60 by Alpha Cephei, Apache License 2.0,
+https://huggingface.co/alphacep/vosk-model-small-streaming-bn
+(revision 501097ae5257e5859d7956b50e4ba53a3f2be106).
+
+Modified by Obadh: encoder.int8.onnx and joiner.int8.onnx are int8 dynamic
+quantizations of the upstream encoder and joiner (onnxruntime 1.28.0,
+quantize_dynamic, MatMul, QInt8, the settings of icefall's
+export-onnx-streaming.py). decoder.onnx and tokens.txt are unchanged.
+On 150 FLEURS and 150 SUBAK.KO utterances with greedy search, word error
+rate moves from 20.37 to 20.40 and from 26.28 to 26.75.

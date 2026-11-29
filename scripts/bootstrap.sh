@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# One-shot dev setup: build the engine xcframework and generate the Xcode project.
+# One-shot dev setup: build the engine and speech xcframeworks and generate the
+# Xcode project.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -11,5 +12,8 @@ fi
 command -v xcodegen >/dev/null 2>&1 || { echo "install xcodegen: brew install xcodegen" >&2; exit 1; }
 
 ./scripts/build-rust-xcframework.sh
+# The speech runtime for voice typing. Skipped when already built; needs cmake.
+./scripts/build-sherpa-onnx.sh
+./scripts/verify-voice-model.sh
 xcodegen generate
 echo "Done. Open Obadh.xcodeproj, or build: xcodebuild -scheme Obadh -configuration Release"
