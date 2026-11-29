@@ -13,4 +13,4 @@ crate-type = ["staticlib"]
 # into a staticlib for the macOS xcframework — see src/lib.rs. Pinned to the
 # published engine version; the header is vendored from the resolved crate so it
 # can never drift from the linked engine (see scripts/build-rust-xcframework.sh).
-obadh_engine = { version = "0.10.0", features = ["cabi"] }
+obadh_engine = { version = "0.11.0", features = ["cabi"] }

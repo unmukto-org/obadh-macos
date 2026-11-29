@@ -55,7 +55,7 @@ struct BundledArtifactTests {
             obadh_engine_version($0.baseAddress, $0.count)
         }
         #expect(written == count)
-        #expect(String(bytes: bytes, encoding: .utf8) == "0.10.0")
+        #expect(String(bytes: bytes, encoding: .utf8) == "0.11.0")
     }
 
     /// The loanword lexicon has no engine fingerprint, so its bytes are pinned
