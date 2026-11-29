@@ -9,21 +9,32 @@ into the field while the user speaks.
 
 ## Using it
 
-Voice typing is off until it is turned on, in Settings or on the installer's last
-screen. Then, while Obadh is the selected input source:
+Voice typing is on unless it is turned off, in Settings or on the installer's last
+screen. While Obadh is the selected input source, one shortcut does both things:
 
 | | Default | |
 | --- | --- | --- |
-| Hold to talk | Right Option | Hold the key, speak, let go. |
-| Start and stop | ⌃⌥V | Press once, speak, press again. |
+| Start and stop | Tap ⌃⌥V | Press and let go, speak, press again. |
+| Hold to talk | Hold ⌃⌥V | Keep it down, speak, let go of ⌃ or ⌥. |
+
+Listening starts when V goes down, in both cases. What the press turns out to be
+only decides how it ends: with the modifiers let go inside 0.35 s it was a tap and
+listening goes on until the next press; with them still down it is a hold and ends
+when either comes up. The two can also be given different keys in Settings, and
+then each key does one thing.
 
 The input menu also has Start Voice Typing, which needs no shortcut.
 
 Words appear as they are recognized. Settled words are ordinary text; the word
 still forming is underlined, like a word being typed, and may change. An indicator
-by the caret shows Starting, then Listening with a level meter.
+by the caret shows Starting, then Listening with a level meter. The microphone and
+the meter are in Obadh's accent, the pair the installer and the wordmark use: the
+deep blue #16506F on a light surface and the teal #3CBFBC on a dark one
+(`BrandPalette.accent`), each about 7:1 against the menu material it sits on. A
+problem is orange with a struck-through microphone or a lock, so it differs from
+listening in shape as well as colour.
 
-Hands-free (after ⌃⌥V or the menu item):
+Hands-free (after a tap of ⌃⌥V or the menu item):
 
 - `.` `,` `?` `!` `;` `:` `-` `(` `)` `"` place that mark after the words spoken
   so far. The full stop gives the daari, as it does when typing. Backspace takes
@@ -34,8 +45,9 @@ Hands-free (after ⌃⌥V or the menu item):
   it always does. That includes shortcuts such as ⌘S.
 - Eight seconds without a voice ends it.
 
-While a key is held to talk, any other key ends the dictation at once and is not
-swallowed, so ⌥←, ⌥⌫ and the rest keep working.
+While the shortcut is held to talk, any other key ends the dictation at once and
+is not swallowed. V repeating under the held chord is swallowed and changes
+nothing.
 
 Leaving the field or switching apps ends a dictation and keeps its text.
 
@@ -64,17 +76,46 @@ What IMK delivers shapes the shortcuts:
 - Key downs and modifier changes arrive (`recognizedEvents` asks for
   `flagsChanged` only while voice typing is on and a hold shortcut can use it; with
   voice typing off the input method receives exactly what it always did).
-- Key ups do not arrive. So a hold is released by a modifier: either the lone
-  modifier key that is the shortcut, or one of the modifiers of a chord. Hold to
-  talk therefore needs ⌃, ⌥ or ⌘ in it, and the recorder says so.
+- Key ups do not arrive. So a hold is released by a modifier: one of the
+  modifiers of a chord, or the lone modifier key that is the shortcut. Hold to
+  talk therefore needs ⌃, ⌥ or ⌘ in it, and the recorder says so. It is also why
+  tap and hold are told apart by the modifiers and not by V: when V comes up is
+  never known.
 - A release can be lost (focus moved mid-hold). While a hold is active the
   modifier state is polled every 100 ms from `NSEvent.modifierFlags`, which needs
   no permission, and a field that deactivates ends its dictation.
 
-A lone modifier key must stay down, alone, for 180 ms before it counts as a hold
-(`VoiceShortcutMachine`). Pressing Option on the way to ⌥← puts the arrow well
-inside that window, so the microphone never opens for an ordinary combination. A
-second modifier, a key, or a mouse button down in that window cancels the hold.
+`VoiceShortcutMachine` turns those events into actions. For one chord that is both
+shortcuts:
+
+- The key down starts listening (`toggle`) and opens a tap window of 0.35 s.
+- ⌃ or ⌥ released inside the window: a tap. Nothing more happens until the next
+  press, which stops.
+- Both still down when the window closes: `continueAsHold`. The dictation that the
+  press started becomes a hold, and ends, with the usual post-roll, when either
+  modifier comes up. Left and right keys are the same modifier: either ⌃ and
+  either ⌥ count, and one side may replace the other mid-hold.
+- V repeating is consumed in every state. A second press inside the window is a
+  second toggle (start, then stop). Another key inside the window settles it as a
+  tap and is then handled as any key during a hands-free dictation.
+
+The 0.35 s is a compromise between two mistakes. Shorter, and a tap whose
+modifiers linger becomes a hold that ends the moment they are let go, a dictation
+that opens and closes at once. Longer, and a short hold becomes a tap that goes on
+listening after the keys are up. The second is the less likely: the recognizer
+needs about 0.64 s of audio before its first word, so nobody holds, says something
+useful and lets go in under 0.35 s; a three-key chord pressed as a shortcut is let
+go well inside it. It is one constant, `VoiceShortcutMachine.defaultTapWindow`,
+and the log's `voice` category says which way each press went. It has not been
+measured on people; see the checks below.
+
+A lone modifier key, for someone who records one for Hold to talk, must stay down,
+alone, for 180 ms before it counts as a hold (400 ms for a Command key, which
+begins more shortcuts, some of which macOS takes before an input method sees the
+second key). Pressing Option on the way to ⌥← puts the arrow well inside that
+window, so the microphone never opens for an ordinary combination. A second
+modifier, a key, or a mouse button down in that window cancels the hold. Nothing
+listens during the wait.
 
 ## The defaults, and why
 
@@ -96,27 +137,74 @@ What already sits on the obvious keys:
 - Rectangle and similar window managers: ⌃⌥ with the arrows and with letters,
   E, F, G and T among them.
 
-**Hold to talk: Right Option.** Holding a modifier key is what dictation tools
-have taught people to expect. Fn is the usual choice and the one key Obadh cannot
-take: macOS acts on it, and Obadh users switch input sources with it. Of the
-others, Right Option is the least used modifier key on a Mac keyboard; macOS does
-nothing on it alone; and unlike a Command key it does not begin ⌘Tab or ⌘Space,
-which the system takes before an input method sees the second key. With Obadh
-active, Option combinations are for moving and deleting by word, which the 180 ms
-rule leaves alone.
+**One chord for both.** Holding a key to talk is what dictation tools have taught
+people to expect, and the usual key for it is a lone modifier. No lone modifier
+suits a default. Fn is the one Obadh cannot take: macOS acts on it, and Obadh users
+switch input sources with it. Right Option is the least used modifier key on a Mac
+keyboard, and is missing from many keyboards (the 75% boards, among them).
+Right Command is on more of them, but begins ⌘Tab and ⌘Space, which the system
+takes before an input method sees the second key, so only a long wait before
+listening could keep a hesitant shortcut from opening the microphone. Left
+Control and Left Option are everywhere and are under ⌃Space and the word-wise
+Option keys all day. A chord has none of these problems: it needs no particular
+key, nothing else is typed through it, and it can start listening at the key down
+because pressing it is already unambiguous. Using the same chord for both means
+one thing to learn.
 
-**Start and stop: ⌃⌥V**, V for voice. ⌃⌥ with a letter is outside the menu
+**⌃⌥V**, V for voice. ⌃⌥ with a letter is outside the menu
 shortcut space (⌘, ⇧⌘, ⌥⌘) and outside the text system's Control keys. Of the
 ⌃⌥ letters, V is not one found in a window manager's defaults. It is not in
 `com.apple.symbolichotkeys`, stock or on the Mac this was built on.
 
 Tested by `theDefaultsConflictWithNothingOnAStockMac`, and checked by hand against
 the real preferences of the Mac this was built on (two input sources, ⌃Space and
-⌃⌥Space enabled, no App Shortcuts): no conflict for either.
+⌃⌥Space enabled, no App Shortcuts): no conflict.
 
-Voice typing itself defaults to off. A new way to switch the microphone on should
-be chosen, not found by holding a key. This is one constant,
-`VoiceSettings.defaultEnabled`.
+Voice typing itself defaults to on (`VoiceSettings.defaultEnabled`). Being on
+costs nothing until it is used: nothing listens, no model is loaded and macOS is
+not asked for the microphone before the shortcut or the menu item is used
+(`nothingTouchesTheMicrophoneUntilTheShortcutIsPressed`), and a three-key chord is
+not pressed by accident. A choice already stored, off included, is kept. What
+changes for someone who never uses it: the input method asks InputMethodKit for
+modifier changes as well as key downs, and passes every one of them on.
+
+## Introducing it
+
+Someone who installs Obadh meets voice typing on the installer's last screen:
+`VoiceTutorialView`, a short loop drawn in code. A line of text with a caret, the
+indicator under it, words arriving with the last one underlined, and the
+shortcut's keys below, going down and coming up. One scene holds the shortcut and
+one taps it. The keys and captions are the shortcuts as set on that Mac
+(`VoiceTutorialScript` builds the scenes from `VoiceShortcutStatus`), so an
+update that keeps a chosen shortcut shows that one, and a shortcut macOS has since
+taken is not shown as if it worked. With Reduce Motion on it is one still frame
+with both captions. The screen also has the switch.
+
+Someone whose Obadh updates itself from 1.1 never opens the installer, so the
+input method tells them, once:
+
+- `WhatsNew` keeps `whatsNewSeenVersion` in the input method's preferences. No
+  version before 1.2 wrote it, so its absence cannot tell an update from a new
+  install. What does: an earlier version leaves other keys there (its update
+  check times, from the first activation on), and a new install has none when the
+  input method is first activated. A new install is recorded as up to date on the
+  spot. The installer records it too, as soon as its copy succeeds and again on
+  its voice screen, so updating with the installer shows the tutorial there and
+  nothing later.
+- `WhatsNewPresenter` decides on the first activation after the input method
+  starts, before anything else writes. If an announcement is owed it waits for a
+  second in which Obadh is active and no word is being typed or dictated; each
+  commit and each activation restarts the wait. It does not show while the
+  installer or the updater is in front.
+- What shows is a small card in the top right corner, a panel that cannot become
+  key, so it takes no focus and no keystroke. It says how to start with the
+  shortcuts as set, and has See How It Works (the tutorial in a window, with the
+  switch and a button to Settings for the shortcut), Settings… and a close
+  button. It stays until one of them is used.
+- It is recorded as seen at the moment it appears, before it is drawn. It cannot
+  appear twice, on this version or a later one.
+
+Settings has How it works, which opens the same tutorial window at any time.
 
 ## Shortcuts that cannot be overridden
 
@@ -137,10 +225,16 @@ shortcut never set follows the default; one cleared in the recorder stays cleare
 | Obadh uses itself | ⌃N, ⌃P (suggestions) |
 | is an enabled row of Keyboard Shortcuts settings | ⌃Space, ⌃⌥Space, ⌃↑, ⌃←, F11, ⌃F2 |
 | the user gave to a menu command or a service | App Shortcuts (`NSUserKeyEquivalents`), `pbs` services |
-| is the other voice shortcut | |
 | is a modifier key that cannot be held | Shift, Caps Lock, Globe, Left Command |
 | macOS acts on when pressed twice | Control, if Dictation is set to "Press Control Twice" |
 | could never be released | a hold chord with no ⌃ ⌥ or ⌘ |
+
+The two voice shortcuts may be the same chord. That is the default, and it is
+checked for each role like any other shortcut. A double press that macOS acts on
+is read from hotkey 164 of `com.apple.symbolichotkeys` in either form it has been
+seen in: three parameters with no key, or type `modifier` with the flags first.
+The second form is from other people's preference files, not from a Mac this was
+tested on.
 
 The whole ⌘, ⇧⌘ and ⌥⌘ space is refused because Obadh cannot read another
 app's menus; staying out is the only way not to take a menu shortcut silently.
@@ -180,8 +274,8 @@ Settings > Privacy & Security > Microphone. Its Info.plist has
 The installer and Obadh Updater are signed without it, and `scripts/package.sh`
 fails a release in which that is not so.
 
-Nothing is asked at install or when the switch is turned on. The first time a
-voice shortcut is used:
+Nothing is asked at install, at an update, or because the switch is on. The first
+time a voice shortcut is used:
 
 1. The indicator shows "Allow the microphone to use voice typing" and macOS puts
    up its prompt. The prompt takes focus, so no dictation starts behind it.
@@ -333,17 +427,28 @@ tests use a fake capture.
 
 - `VoiceShortcutMachineTests`: toggle, hold, a hold cancelled by a key before and
   after it starts, chords, lost releases, left and right keys, the recorder's
-  capture.
+  capture. For the one chord: tap and hold, release of either modifier, key
+  repeat, either side of the keyboard, a lost release inside and after the tap
+  window, and the longer wait for a Command key.
 - `VoiceShortcutValidatorTests`: every refusal above, against made-up
   `AppleSymbolicHotKeys`, App Shortcuts and services, including moved, disabled,
-  partial and malformed entries.
-- `VoiceShortcutTests`: storage, defaults, and that a conflict never rewrites what
-  is stored.
+  partial and malformed entries; that one chord may be both shortcuts and is
+  still checked against everything else.
+- `VoiceShortcutTests`: storage, the defaults (on, one chord), and that a conflict
+  never rewrites what is stored.
 - `VoiceTypingCoordinatorTests`: a dictation end to end with fakes: text and
   marked text, spacing, punctuation, permission, secure fields, failures, silence,
-  focus, conflicts appearing and going.
+  focus, conflicts appearing and going; a tap and a hold of the default chord;
+  that nothing touches the microphone before the shortcut is pressed.
 - `VoiceSettingsModelTests`: the recorder refuses and stores nothing; the real
   controller with voice typing on and off.
+- `VoiceTutorialTests`: the tutorial's frames for each arrangement of shortcuts,
+  the accent's contrast in light and dark, and the indicator drawn into a bitmap
+  (accent while listening, none of it in a problem). Run with
+  `TEST_RUNNER_OBADH_SNAPSHOT_DIR=<folder>` to keep pictures of the indicator, the
+  tutorial and the card in both appearances.
+- `WhatsNewTests`: owed after an update, never on a new install, never twice,
+  never mid-word.
 - `VoicePipelineFileTests`: the bundled model's hashes; silence and a tone give no
   words; WAV files decoded through the real model and pipeline, with a word error
   bound and a check that committed text only ever grows. The WAV tests use
@@ -353,19 +458,27 @@ tests use a fake capture.
 
 These need the real input method and cannot be automated here.
 
-1. Install, open Settings from the input menu, turn Voice typing on. The section
-   shows both shortcuts and Microphone: Allow….
-2. In TextEdit with Obadh selected, hold Right Option for a second. macOS asks for
-   the microphone, naming বাংলা (অবাধ). Allow. The indicator says the microphone is
-   allowed.
-3. Hold Right Option and speak a sentence. The indicator appears under the caret
-   (Starting, then Listening with a moving meter), the orange dot appears in the
-   menu bar, words appear with the last one underlined, and releasing commits the
-   rest within about half a second. The orange dot goes.
-4. Press ⌃⌥V, speak, press `.`, speak, press ⌃⌥V. The daari lands after the first
-   sentence.
-5. Tap Right Option quickly: nothing happens. Press ⌥← and ⌥⌫ with the right
-   Option key: they work and the microphone does not open.
+1. Install, open Settings from the input menu. Voice typing is on, both rows show
+   ⌃⌥V (click Reset on a row that shows an older choice), the line under them reads
+   "Tap ⌃⌥V to start and stop, or hold it while you speak.", and Microphone reads
+   Allow…. Nothing has asked for the microphone yet.
+2. In TextEdit with Obadh selected, tap ⌃⌥V. macOS asks for the microphone, naming
+   বাংলা (অবাধ). Allow. The indicator says the microphone is allowed.
+3. Hold ⌃⌥V and speak a sentence, keeping the keys down. The indicator appears
+   under the caret at once (Starting, then Listening with a moving meter, in
+   Obadh's blue in light appearance and teal in dark, never red), the orange dot
+   appears in the menu bar, words appear with the last one underlined, no V is
+   typed however long it is held, and letting go of either ⌃ or ⌥ commits the rest
+   within about half a second. The orange dot goes. Repeat with the right-hand ⌃
+   and ⌥ if the keyboard has them.
+4. Tap ⌃⌥V and take the hands off. Listening goes on. Speak, press `.`, speak, tap
+   ⌃⌥V. The daari lands after the first sentence.
+5. Tap ⌃⌥V the way a shortcut is usually pressed, twenty times, slowly and fast.
+   Each press should leave it listening. One that stops by itself as the keys come
+   up was taken for a hold: `log stream --predicate 'subsystem ==
+   "org.unmukto.obadh" AND category == "voice"'` says "the shortcut is held" for
+   such a press, and `VoiceShortcutMachine.defaultTapWindow` is the number to
+   raise.
 6. While dictating hands-free: Escape drops the underlined word; typing a letter
    ends the dictation and the letter is typed, spaced from the dictated text;
    switching apps ends it and keeps the text.
@@ -373,25 +486,48 @@ These need the real input method and cannot be automated here.
    Watch the underlined tail (it begins with a space), the indicator's position,
    and whether a leading space appears after an existing word.
 8. Focus a password field (a web login form): Obadh is not the active source
-   there, and the shortcuts do nothing.
+   there, and the shortcut does nothing.
 9. In Settings, record ⌘C, ⌃Space and a plain letter for Start and stop: each is
-   refused with its reason. Record ⌃⌥D: accepted, and it works at once.
+   refused with its reason. Record ⌃⌥D: accepted, and it works at once, as a
+   toggle only, while ⌃⌥V now only holds. Record ⌃⌥D for Hold to talk as well:
+   accepted, and ⌃⌥D does both. Record Right Option for Hold to talk: held alone
+   it talks, tapped it does nothing, and ⌥← with it still works.
 10. In System Settings > Keyboard > Keyboard Shortcuts > Input Sources, set
-    "Select next source" to the voice toggle. Back in a text field, the toggle no
-    longer starts voice typing; Obadh's Settings shows it paused and the input
-    menu shows Voice Shortcut Conflict…. Restore the system shortcut: it works
-    again, unchanged.
+    "Select next source" to the voice shortcut. Back in a text field, it no longer
+    starts voice typing; Obadh's Settings shows it paused and the input menu shows
+    Voice Shortcut Conflict…. Restore the system shortcut: it works again,
+    unchanged.
 11. Deny the microphone (System Settings > Privacy & Security > Microphone), then
-    use a shortcut: the indicator says so and a click opens the list.
+    use the shortcut: the indicator says so, in orange, and a click opens the list.
 12. Input menu > Start Voice Typing starts a hands-free dictation; the item reads
     Stop Voice Typing while it runs.
-13. With voice typing off, confirm typing is unchanged and Right Option does
-    nothing.
+13. Turn voice typing off in Settings: typing is unchanged and ⌃⌥V does nothing.
+14. Settings > How it works opens the tutorial window: the animation plays both
+    scenes with this Mac's shortcut, the switch works, Change Shortcut… opens
+    Settings. With Reduce Motion on (System Settings > Accessibility > Display) it
+    is a still picture.
+15. The announcement. `defaults delete org.unmukto.inputmethod.obadh
+    whatsNewSeenVersion`, then quit the input method once (`killall Obadh`; not
+    repeatedly, see updates.md) and click into a text field with Obadh selected.
+    About a second after the click, with nothing being typed, a card appears at
+    the top right. Typing goes on under it and it never takes focus. Start typing
+    a word immediately after the click instead and it waits for the next pause.
+    Close it, quit the input method again, click into a field: it does not come
+    back. `defaults read org.unmukto.inputmethod.obadh whatsNewSeenVersion` prints
+    the version.
+16. If Dictation's shortcut can be changed without inconvenience: set it to
+    "Press Right Command Key Twice" in System Settings > Keyboard > Dictation, and
+    send the output of `defaults read com.apple.symbolichotkeys
+    AppleSymbolicHotKeys | grep -A8 '164 ='`. Then record Right Command for Hold to
+    talk in Obadh's Settings: it should be refused, naming Dictation. Set
+    Dictation back.
 
 ## Open items
 
-- Everything in the list above. In particular: that IMK delivers `flagsChanged`
-  with the modifier's key code in every host (Squirrel relies on the same), that
+- Everything in the list above. In particular: the tap window against real
+  presses (step 5), that IMK delivers `flagsChanged` for ⌃ and ⌥ in every host
+  (Squirrel relies on the same; a host that does not would leave a hold to the
+  100 ms poll), that a click reaches the announcement card's buttons, that
   the microphone prompt appears for a background-only process and names the input
   method, that a click reaches the indicator, and how hosts draw marked text that
   begins with a space.

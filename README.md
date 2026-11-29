@@ -124,11 +124,11 @@ replacement range.
 ## Voice typing
 
 From 1.2 Obadh can type what is spoken, in Bangla, with a speech model that runs
-on the Mac. It is off until turned on in Settings. Then, while Obadh is the
-selected input source, hold Right Option to talk, or press ⌃⌥V to start and again
-to stop. Both shortcuts can be changed in Settings; the recorder refuses any that
-macOS, a text field, an app menu or the other voice shortcut already uses, and a
-shortcut that something takes later is paused and reported there, not changed.
+on the Mac. While Obadh is the selected input source, tap ⌃⌥V to start and again
+to stop, or hold it while speaking. It can be turned off in Settings, where the
+two uses can also be given different keys; the recorder refuses any that macOS, a
+text field or an app menu already uses, and a shortcut that something takes later
+is paused and reported there, not changed.
 
 Words are inserted as the recognizer settles on them, and the word still forming
 is underlined, like a word being typed. An indicator by the caret shows that the
