@@ -177,6 +177,10 @@ struct VoiceSettingsSection: View {
                         .font(.callout)
                 }
 
+                LabeledContent("How it works") {
+                    Button("Show…") { VoiceTutorialWindowController.shared.show() }
+                }
+
                 LabeledContent("Microphone") {
                     switch model.microphone {
                     case .granted:

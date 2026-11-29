@@ -45,6 +45,10 @@ final class ObadhInputController: IMKInputController {
         // Idempotent: opens the deterministic engine handle (and autocorrect /
         // autosuggest if their artifacts are bundled).
         _ = engine.configureModels(in: Bundle.main)
+        // Before anything below writes to the preferences: whether this Obadh was
+        // updated from one without voice typing is read from what an earlier
+        // version left there. If so, the user is told once, at a pause.
+        WhatsNewPresenter.shared.inputMethodActivated(isBusy: isBusyTyping)
         // At most once a day, and only a preferences read when not due. The check
         // itself runs in Obadh Updater, never in this process.
         UpdaterLauncher.checkIfDue()
@@ -65,9 +69,18 @@ final class ObadhInputController: IMKInputController {
     override func deactivateServer(_ sender: Any!) {
         // A dictation into this field ends with it, keeping what was heard.
         VoiceTypingCoordinator.shared.clientDidDeactivate(owner: self)
+        WhatsNewPresenter.shared.inputMethodDeactivated()
         commitActive(sender)
         CandidateWindowController.shared.endComposition(owner: self)
         super.deactivateServer(sender)
+    }
+
+    /// A word is being typed or dictated in this field right now.
+    private var isBusyTyping: () -> Bool {
+        { [weak self] in
+            guard let self else { return false }
+            return self.session.isActive || self.session.heldWord != nil || VoiceTypingCoordinator.shared.isDictating
+        }
     }
 
     override func commitComposition(_ sender: Any!) {
@@ -354,6 +367,7 @@ final class ObadhInputController: IMKInputController {
             learn(committed, keep: wasArmed && committed == typed)
         }
         CandidateWindowController.shared.endComposition(owner: self)
+        WhatsNewPresenter.shared.quietMoment(isBusy: isBusyTyping)
     }
 
 

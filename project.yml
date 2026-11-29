@@ -181,7 +181,9 @@ targets:
       - path: Sources/Shared/VoiceSettings.swift
       - path: Sources/Shared/VoiceTutorialCopy.swift
       - path: Sources/Shared/BrandPalette.swift
+      - path: Sources/Shared/WhatsNew.swift
       - path: Sources/Tutorial
+      - path: Sources/WhatsNew
       # Updates: everything that decides what may be installed.
       - path: Sources/Shared/ReleaseIdentity.swift
       - path: Sources/Shared/ReleaseVersion.swift

@@ -39,7 +39,7 @@ struct OnboardingView: View {
         /// from Keyboard settings finishes setup on its own.
         case turnOnManually
         case confirmUninstall
-        /// Voice typing: its switch and both shortcuts, shown once Obadh is on.
+        /// Voice typing: a short tutorial and its switch, shown once Obadh is on.
         case voice
         case finished(Outcome)
         case failed(Problem, detail: String)
@@ -183,57 +183,54 @@ struct OnboardingView: View {
     }
 
     /// Voice typing, introduced where the user has just finished setting Obadh up:
-    /// what it is, the switch, and the two shortcuts exactly as they are set.
+    /// a short animation of it being used with the shortcuts exactly as they are
+    /// set, and the switch.
     private var voice: some View {
         VStack(spacing: 0) {
-            halo("mic.fill", size: 72)
+            VoiceTutorialView(status: voiceShortcuts)
+
             title("Voice typing")
-                .padding(.top, 18)
-            message("Speak Bangla and Obadh types it. Your speech is recognized on this Mac and never leaves it.")
-                .padding(.top, 10)
+                .padding(.top, 14)
+            message(voiceMessage)
+                .padding(.top, 6)
 
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Voice typing").font(BrandFont.body)
-                    Spacer()
-                    Toggle("Voice typing", isOn: $voiceEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(.obadhTeal)
-                }
-                .padding(.vertical, 10)
-                .onChange(of: voiceEnabled) { _, enabled in
-                    VoiceSettings.shared().isEnabled = enabled
-                    InputSourceInstaller.log.notice("setup: voice typing \(enabled ? "on" : "off", privacy: .public)")
-                }
-
-                ForEach(VoiceShortcutRole.allCases.reversed(), id: \.self) { role in
-                    Divider()
-                    HStack {
-                        Text(role.title).font(BrandFont.body)
-                        Spacer()
-                        keycaps(voiceShortcuts[role].shortcut)
-                    }
-                    .padding(.vertical, 9)
-                    .opacity(voiceEnabled ? 1 : 0.45)
-                }
+            HStack {
+                Text("Voice typing").font(BrandFont.body)
+                Spacer()
+                Toggle("Voice typing", isOn: $voiceEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(.obadhTeal)
             }
+            .padding(.vertical, 9)
             .padding(.horizontal, 16)
             .background(RoundedRectangle(cornerRadius: 12).fill(.ultraThinMaterial))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.obadhTeal.opacity(0.2), lineWidth: 1))
-            .padding(.top, 16)
+            .padding(.top, 12)
+            .onChange(of: voiceEnabled) { _, enabled in
+                VoiceSettings.shared().isEnabled = enabled
+                InputSourceInstaller.log.notice("setup: voice typing \(enabled ? "on" : "off", privacy: .public)")
+            }
 
             Text(voiceNote)
                 .font(BrandFont.caption)
                 .foregroundStyle(voiceShortcuts.hasConflict ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
+                .padding(.top, 8)
         }
         .onAppear {
             voiceEnabled = VoiceSettings.shared().isEnabled
             voiceShortcuts = VoiceShortcutStatus.evaluate(settings: .shared(), system: .current())
+            // Voice typing has now been introduced on this Mac. The input method
+            // has nothing left to announce.
+            if let version = SystemInstall.bundledVersion.flatMap({ ReleaseVersion($0.description) }) { WhatsNew.shared().markSeen(version) }
         }
+    }
+
+    private var voiceMessage: String {
+        let usage = VoiceTutorialCopy.usage(voiceShortcuts) ?? "Start it from Obadh's menu in the menu bar."
+        return "Speak Bangla and Obadh types it. \(usage)"
     }
 
     /// Where to change the shortcuts, or, when macOS already uses one of them on
@@ -246,26 +243,7 @@ struct OnboardingView: View {
                 return "\(shortcut.displayString) will not work yet: \(conflict.message) Choose another in Obadh's Settings."
             }
         }
-        return "It works while Obadh is the selected input source. Change the shortcuts in Settings, in Obadh's menu in the menu bar."
-    }
-
-    private func keycaps(_ shortcut: VoiceShortcut?) -> some View {
-        HStack(spacing: 4) {
-            if let shortcut {
-                ForEach(Array(shortcut.keycaps.enumerated()), id: \.offset) { _, cap in
-                    Text(cap)
-                        .font(.system(size: 13, weight: .medium))
-                        .padding(.horizontal, 7)
-                        .frame(minWidth: 24, minHeight: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color.obadhTeal.opacity(scheme == .dark ? 0.22 : 0.14))
-                        )
-                }
-            } else {
-                Text("None").font(BrandFont.body).foregroundStyle(.secondary)
-            }
-        }
+        return "macOS asks for the microphone the first time. Change the shortcut in Settings, in Obadh's menu in the menu bar."
     }
 
     // MARK: - Actions
@@ -395,6 +373,10 @@ struct OnboardingView: View {
                 go(.failed(.install, detail: "\(error)"))
                 return
             }
+            // This installer introduces voice typing on its last screen, so the new
+            // input method, which may start typing before that screen is reached,
+            // must not also announce it. Said before it starts.
+            if let version = SystemInstall.bundledVersion.flatMap({ ReleaseVersion($0.description) }) { WhatsNew.shared().markSeen(version) }
             guard !Task.isCancelled else { return }
             InputSourceInstaller.log.notice("setup: copy finished")
 

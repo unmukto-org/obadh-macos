@@ -17,12 +17,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     nonisolated(unsafe) static let shared = SettingsWindowController()
 
     private var window: NSWindow?
+    private var isOpen = false
 
     private override init() { super.init() }
 
     func show() {
         let window = self.window ?? makeWindow()
-        NSApp.setActivationPolicy(.accessory)
+        if !isOpen {
+            isOpen = true
+            InputMethodWindows.opened()
+        }
         // The policy change does not take hold until the run loop turns, so
         // activating in the same pass leaves the window behind everything.
         DispatchQueue.main.async {
@@ -37,8 +41,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         // Back to a process that cannot be activated, so the candidate bar goes back
-        // to being unable to take focus from whatever is being typed into.
-        NSApp.setActivationPolicy(.prohibited)
+        // to being unable to take focus from whatever is being typed into. (Unless
+        // the tutorial window is still open; `InputMethodWindows` keeps count.)
+        isOpen = false
+        InputMethodWindows.closed()
     }
 
     private func makeWindow() -> NSWindow {
