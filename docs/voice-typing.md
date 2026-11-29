@@ -301,7 +301,7 @@ clips, 57 s of audio (eight Wikipedia sentences, eight casual messages).
 | First text after speech starts | 0.74 s median, 1.4 s worst | 0.75 s, 1.5 s |
 | Stop to final text, after the post-roll | 0.04 s median, 0.06 s worst | 0.06 s, 0.08 s |
 | Memory in use, idle | 4 MB | 4 MB |
-| Footprint, peak while dictating | 126 MB | not comparable under Rosetta |
+| Footprint, peak while dictating | 126 MB (68 to 157 MB across runs) | not comparable under Rosetta |
 | Memory in use after a dictation | 6 MB | 19 MB |
 
 The first-text figure is the model's: it emits after about 0.64 s of audio. The
