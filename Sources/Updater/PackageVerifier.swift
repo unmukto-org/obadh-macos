@@ -46,7 +46,10 @@ enum PackageVerifier {
         }
     }
 
-    /// Packages are a few megabytes. Anything over this is not ours.
+    /// Anything over this is not ours. The package was 6 MB in 1.1 and is about
+    /// 46 MB from 1.2, with the speech model. The limit that applies to an update
+    /// is the installed updater's, not the new one's, so raising it here helps
+    /// nobody until the release after; scripts/package.sh fails a package over it.
     static let sizeLimit: Int64 = 64 << 20
 
     /// Runs every check. Synchronous and slow (Gatekeeper can take seconds): call it

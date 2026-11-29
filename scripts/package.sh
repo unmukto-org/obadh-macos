@@ -123,6 +123,11 @@ build_package() {
     --ownership recommended \
     ${signing[@]+"${signing[@]}"} "$PKG" >/dev/null
   rm -rf "$stage"
+  # Obadh Updater refuses a package over 64 MiB (PackageVerifier.sizeLimit), and
+  # the updater that decides is the one already installed. 1.1 has this limit, so
+  # a larger package could never reach anyone through an update.
+  local size; size="$(stat -f %z "$PKG")"
+  [ "$size" -le 67108864 ] || fail "dist/Obadh.pkg is $size bytes; installed updaters refuse anything over 67108864"
 }
 
 if [ "$LOCAL" -eq 1 ]; then

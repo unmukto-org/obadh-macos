@@ -234,6 +234,42 @@ struct ReleaseFeedTests {
         #expect(FeedSource.overrideSource(base: "https://user@staging.example") == nil)
     }
 
+    /// scripts/serve-test-feed.py, which rehearses an update before it is
+    /// published, must describe a release exactly as this decoder (unchanged since
+    /// 1.1) accepts one.
+    @Test func theRehearsalFeedIsAReleaseTheUpdaterAccepts() throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let package = work.appendingPathComponent("Obadh.pkg")
+        try Data("not really a package".utf8).write(to: package)
+        let notes = work.appendingPathComponent("notes.md")
+        try Data("## What's new\n\n- ভয়েস টাইপিং".utf8).write(to: notes)
+
+        let script = repositoryRoot.appendingPathComponent("scripts/serve-test-feed.py").path
+        let result = Tool.run("/usr/bin/python3", [
+            script, "--pkg", package.path, "--version", "1.2", "--notes", notes.path, "--print",
+        ], timeout: 30)
+        #expect(result.status == 0, "\(result.output)")
+
+        let source = try #require(FeedSource.overrideSource(base: "http://127.0.0.1:8765"))
+        let release = try ReleaseFeed.decode(Data(result.output.utf8), source: source)
+        #expect(release.version == ReleaseVersion("1.2"))
+        #expect(release.tag == "v1.2")
+        #expect(release.package.url == source.packageURL("v1.2"))
+        #expect(release.package.size == 20)
+        // SHA-256 of the bytes above.
+        #expect(release.package.sha256?.count == 64)
+        #expect(release.notes.contains("ভয়েস টাইপিং"))
+        #expect(source.redirectAllowed(release.package.url))
+    }
+
+    /// The updater already installed decides what it will accept. 1.1 shipped with
+    /// this limit, so it binds every package 1.1 is asked to install.
+    @Test func thePackageSizeLimitIsWhatShippedIn11() {
+        #expect(PackageVerifier.sizeLimit == 67_108_864)
+    }
+
     @Test func anOverrideOnlyServesItsOwnPaths() throws {
         let source = try #require(FeedSource.overrideSource(base: "http://127.0.0.1:8765"))
         #expect(source.latestReleaseURL.absoluteString == "http://127.0.0.1:8765/releases/latest")

@@ -232,6 +232,10 @@ parent directory is root's too.
     sudo chown root:wheel /Library/Preferences/org.unmukto.inputmethod.obadh.updater.plist
     sudo chmod 644 /Library/Preferences/org.unmukto.inputmethod.obadh.updater.plist
 
+`./scripts/serve-test-feed.py` is such a server, for `dist/Obadh.pkg`, and
+[releasing.md](releasing.md#rehearsing-the-update-before-publishing) has the
+rehearsal step by step, with what to check afterwards.
+
 The server must lay out paths as GitHub does: `releases/latest` returns the API's
 JSON, with `html_url` and the package's `browser_download_url` under the same base,
 and `releases/download/<tag>/Obadh.pkg` serves the package. The base must be HTTPS,
