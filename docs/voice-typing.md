@@ -329,6 +329,57 @@ the end and commits. A key, a commit from the host, or losing the field cannot
 wait for that and commit what is on screen at once. If the recognizer has not
 answered four seconds after a stop, what is on screen is committed.
 
+A press while the last dictation is still finishing. Every press acts at once,
+so nothing is queued and nothing is dropped. The old dictation hands over: its
+microphone closes on that event, its recognizer is told to end at the audio it
+has (which takes a few milliseconds, last words included), and it stays alive
+only to write them. The new dictation opens the microphone and shows Starting on
+the same event. The two share nothing: each has its own capture and recognizer
+and is told apart by its id, the hardware is closed and opened in order on one
+queue, and the new dictation writes nothing until the old one has written its
+last word. That wait cannot be seen, because a new dictation has no text while
+its microphone and model come up. An old dictation that has not finished writing
+0.4 s after handing over ends with what it has shown. Before this, such a press
+ended the old dictation on the spot and lost the words it had heard and not yet
+shown.
+
+Never more than two. There is one dictation with the microphone and at most one
+before it writing its last words; a third press ends the oldest first. The
+pipeline enforces the same for recognizers in memory, whatever calls it: a third
+waits for one to be freed. Twenty presses 120 ms apart, each loading the model,
+peaked at two recognizers, 95 to 123 MB of footprint (one dictation alone peaks
+at 68 to 157 MB) and 3.0 s of CPU over 2.6 s.
+
+A bounced key. A second key down of a shortcut within 50 ms of the last is the
+key's contacts, not a person, and is swallowed.
+
+## Reading the log
+
+`/usr/bin/log show --last 10m --predicate 'subsystem == "org.unmukto.obadh"'`
+(`log` alone is a zsh builtin). No line holds text or audio, only numbers.
+
+- `dictation started (toggle) as dictation-7` and `dictation ended after 11.4s
+  (the shortcut), 0 characters written, dictation-7`: every dictation, with what
+  stopped it and how much it wrote.
+- `first buffer 4096 frames at 44100 Hz, 1 ch, to 1486 samples`: what the
+  hardware really delivers. `capture dropped N buffers` if any would not convert.
+- `the shortcut is held (down for 0.35 s, past the 0.35 s tap window)` and `the
+  held shortcut was let go 0.37 s after it was pressed`: whether a tap is being
+  read as a hold. A let-go a few hundredths of a second past the window is a slow
+  tap that started a dictation and ended it at once.
+- `dictation-7 hands over to a new press` and `2 recognizers loaded`: a press
+  during the last dictation's ending.
+- `ignored a second press 12 ms after the last (key bounce)`.
+- `unrecognized speech: 4.0 s of speech-level audio and no new text for 7.3 s
+  (peak, rms, zero crossings, noise floor, chars so far, lag). Recognizer: N
+  samples fed this dictation at rms R, stream took N samples in D decode steps,
+  R resets, flushed as finished: false, stop requested: false`: a dictation that
+  hears someone talking and writes nothing. It says whether audio reached the
+  recognizer, whether it was decoded (about one decode step per 0.32 s of audio
+  when healthy), and whether the stream had been closed. A voice has zero
+  crossings near 0.05 to 0.15 per sample; hiss is toward 0.5, a hum or thumps
+  near 0.
+
 ## Model and runtime
 
 | | |
@@ -374,9 +425,9 @@ Change them there first.
 | `VoicePunctuation.swift` | `Shared/Sources/Voice/` | none |
 | `VoicePhraseArbiter.swift` | `Shared/Sources/Voice/` | none |
 | `VoiceDraftReconciler.swift` | `Shared/Sources/Voice/` | `VoiceDraftWriter` removed (it edits an iOS document proxy) |
-| `SherpaRecognizers.swift` | `ObadhApp/Sources/Voice/` | none |
-| `VoiceRecognitionPipeline.swift` | `ObadhApp/Sources/Voice/` | none |
-| `VoiceSessionTypes.swift` | parts of `VoiceSessionProtocol.swift` and `VoiceSessionDependencies.swift` | only the types the files above need |
+| `SherpaRecognizers.swift` | `ObadhApp/Sources/Voice/` | counts the calls made on its stream (`activity`). Not yet in obadh-ios |
+| `VoiceRecognitionPipeline.swift` | `ObadhApp/Sources/Voice/` | the unrecognized-speech report, and at most two recognizers loaded at once. Not yet in obadh-ios |
+| `VoiceSessionTypes.swift` | parts of `VoiceSessionProtocol.swift` and `VoiceSessionDependencies.swift` | only the types the files above need, plus `VoiceStreamActivity` |
 
 `VoiceAudioCapture.swift` is adapted from the iOS file of the same name: the same
 tap, converter and device-change handling, without the audio session and the
@@ -441,6 +492,16 @@ tests use a fake capture.
   marked text, spacing, punctuation, permission, secure fields, failures, silence,
   focus, conflicts appearing and going; a tap and a hold of the default chord;
   that nothing touches the microphone before the shortcut is pressed.
+  A press during the last dictation's ending: it takes over at once, the old
+  words go in first, the old one's time is bounded, and never more than two
+  exist. A bounced key.
+- `VoiceRapidRestartTests`: the real coordinator, the real pipeline and the
+  bundled model in real time, with a replayed microphone that opens, closes and
+  delivers on its own queue as the real one does. Dictations 0.3 and 0.87 s
+  apart both write what they hear; a press inside the post-roll loses none of
+  the old dictation's words (with the recognizer's text pinned 0.6 s late, so
+  the words in flight are the same on every run); twenty rapid presses never
+  load more than two recognizers, and print their memory and CPU. About 23 s.
 - `VoiceSettingsModelTests`: the recorder refuses and stores nothing; the real
   controller with voice typing on and off.
 - `VoiceTutorialTests`: the tutorial's frames for each arrangement of shortcuts,
@@ -452,7 +513,8 @@ tests use a fake capture.
   never mid-word.
 - `VoicePipelineFileTests`: the bundled model's hashes; silence and a tone give no
   words; WAV files decoded through the real model and pipeline, with a word error
-  bound and a check that committed text only ever grows. The WAV tests use
+  bound and a check that committed text only ever grows; speech-level audio with
+  no text is reported once, quiet and recognized speech are not. The WAV tests use
   `~/Dev/obadh-voice-models/eval/tts200` and are skipped when it is absent.
 
 ## Checks on an installed build
@@ -524,6 +586,15 @@ These need the real input method and cannot be automated here.
     Dictation back.
 
 ## Open items
+
+- One dictation on 2026-11-28 heard 11.4 s of speech-level audio and wrote
+  nothing, 0.87 s after the one before it ended. Its cause is not known. Ruled
+  out by test or by the system's own log: the coordinator and pipeline under
+  quick restarts, the recognizer being created while another is destroyed (80
+  cycles), the model on quiet, clipped, offset, chopped or mildly mis-timed
+  audio, and the audio path (same device, formats and frame count as the healthy
+  dictations around it). The `unrecognized speech` log line exists to settle it
+  if it happens again.
 
 - Everything in the list above. In particular: the tap window against real
   presses (step 5), that IMK delivers `flagsChanged` for ⌃ and ⌥ in every host
