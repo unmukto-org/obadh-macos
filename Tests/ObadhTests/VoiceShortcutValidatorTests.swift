@@ -34,12 +34,18 @@ struct VoiceShortcutValidatorTests {
         #expect(status.hold.usable == VoiceSettings.defaultHoldShortcut)
     }
 
-    /// The same, against this Mac's real preferences. Reads only.
-    @Test func theDefaultsConflictWithNothingOnThisMac() {
+    /// This Mac's real preferences read without trouble. Reads only. What they
+    /// contain is the machine's business, so nothing about the defaults is
+    /// asserted here; the stock test above is the gate.
+    @Test func readsTheRealSystemShortcuts() {
+        let system = SystemShortcuts.current()
+        #expect(system.hotkeys.allSatisfy { !$0.name.isEmpty && $0.keyCode != nil })
+        #expect(system.appShortcuts.allSatisfy { !$0.name.isEmpty && !$0.modifiers.isEmpty })
+        // Reading twice gives the same picture.
+        #expect(SystemShortcuts.current() == system)
         let status = VoiceShortcutStatus.evaluate(
-            toggle: VoiceSettings.defaultToggleShortcut, hold: VoiceSettings.defaultHoldShortcut, system: .current())
-        #expect(status.toggle.conflicts.isEmpty, "\(status.toggle.conflicts)")
-        #expect(status.hold.conflicts.isEmpty, "\(status.hold.conflicts)")
+            toggle: VoiceSettings.defaultToggleShortcut, hold: VoiceSettings.defaultHoldShortcut, system: system)
+        #expect(status.toggle.shortcut == VoiceSettings.defaultToggleShortcut)
     }
 
     // MARK: Typing keys and menu space

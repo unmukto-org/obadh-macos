@@ -110,8 +110,9 @@ shortcut space (⌘, ⇧⌘, ⌥⌘) and outside the text system's Control keys.
 ⌃⌥ letters, V is not one found in a window manager's defaults. It is not in
 `com.apple.symbolichotkeys`, stock or on the Mac this was built on.
 
-Tested: `theDefaultsConflictWithNothingOnAStockMac` and, against the real
-preferences of the machine running the tests, `theDefaultsConflictWithNothingOnThisMac`.
+Tested by `theDefaultsConflictWithNothingOnAStockMac`, and checked by hand against
+the real preferences of the Mac this was built on (two input sources, ⌃Space and
+⌃⌥Space enabled, no App Shortcuts): no conflict for either.
 
 Voice typing itself defaults to off. A new way to switch the microphone on should
 be chosen, not found by holding a key. This is one constant,
