@@ -239,11 +239,15 @@ answered four seconds after a stop, what is on screen is committed.
 | | |
 | --- | --- |
 | Model | `alphacep/vosk-model-small-streaming-bn` 0.60, Zipformer2 streaming transducer, int8 encoder and joiner, float decoder. Apache-2.0. |
-| Files | `Resources/ObadhModels/voice/bn-streaming/`, 28.6 MB, the same bytes obadh-ios downloads |
+| Files | `Resources/ObadhModels/voice/bn-streaming/`, 28.6 MB, the same bytes obadh-ios downloads. Only `manifest.json`, `LICENSE.txt` and `NOTICE.txt` are in git. |
 | Runtime | sherpa-onnx 1.13.8 with ONNX Runtime 1.28.2, CPU, 2 threads |
 | Decoding | Greedy search, as on iOS. Beam search rewrites words already shown; no macOS measurement gave a reason to differ. |
 
-The model ships inside the input method; nothing is downloaded.
+The model ships inside the input method, so users download nothing and the
+installer's signature covers it. The model files are not in git:
+`scripts/fetch-voice-model.sh` takes them from the release obadh-ios uses
+(`voice-model-bn-streaming-int8-1`) and moves a file into place only after its size
+and SHA-256 match `manifest.json`.
 `scripts/verify-voice-model.sh` checks every file's size and SHA-256 against
 `manifest.json` on each build (a build phase), `scripts/package.sh` checks the
 built bundle again, and a test pins the same values obadh-ios pins in

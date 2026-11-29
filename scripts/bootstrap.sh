@@ -14,6 +14,6 @@ command -v xcodegen >/dev/null 2>&1 || { echo "install xcodegen: brew install xc
 ./scripts/build-rust-xcframework.sh
 # The speech runtime for voice typing. Skipped when already built; needs cmake.
 ./scripts/build-sherpa-onnx.sh
-./scripts/verify-voice-model.sh
+./scripts/fetch-voice-model.sh
 xcodegen generate
 echo "Done. Open Obadh.xcodeproj, or build: xcodebuild -scheme Obadh -configuration Release"

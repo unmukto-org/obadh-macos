@@ -17,7 +17,7 @@ failed = False
 for entry in manifest["files"]:
     path = os.path.join(directory, entry["path"])
     if not os.path.isfile(path):
-        print(f"error: voice model file missing: {entry['path']}", file=sys.stderr)
+        print(f"error: voice model file missing: {entry['path']} (run scripts/fetch-voice-model.sh)", file=sys.stderr)
         failed = True
         continue
     size = os.path.getsize(path)
