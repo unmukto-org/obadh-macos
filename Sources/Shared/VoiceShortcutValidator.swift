@@ -13,8 +13,6 @@ enum VoiceShortcutConflict: Equatable, Sendable {
     case systemShortcut(String)
     /// A shortcut the user gave a menu command (App Shortcuts) or a service.
     case appShortcut(String)
-    /// The same keys as Obadh's other voice shortcut.
-    case otherVoiceShortcut(VoiceShortcutRole)
     /// Keys Obadh itself uses while typing.
     case obadhKey(String)
     /// A modifier key that cannot be held to talk.
@@ -39,8 +37,6 @@ enum VoiceShortcutConflict: Equatable, Sendable {
             "That is the macOS shortcut for \(name)."
         case .appShortcut(let name):
             "That is your shortcut for \(name)."
-        case .otherVoiceShortcut(let role):
-            "That is already the \(role.title) shortcut."
         case .obadhKey(let name):
             "Obadh uses that for \(name)."
         case .unsuitableModifierKey(let key):
@@ -101,16 +97,17 @@ enum VoiceShortcutValidator {
 
     /// Every reason `shortcut` cannot be the shortcut for `role`. Empty means it
     /// collides with nothing Obadh knows of and may be saved and used.
+    ///
+    /// The other voice shortcut is not among the reasons. One chord may be both:
+    /// that is the default, tapped to start and stop and held to talk. (A lone
+    /// modifier key can only ever be the hold shortcut, so the two cannot meet
+    /// there.)
     static func conflicts(
         for shortcut: VoiceShortcut,
         role: VoiceShortcutRole,
-        other: VoiceShortcut?,
         system: SystemShortcuts
     ) -> [VoiceShortcutConflict] {
         var found: [VoiceShortcutConflict] = []
-        if let other, other == shortcut {
-            found.append(.otherVoiceShortcut(role.other))
-        }
 
         switch shortcut.trigger {
         case .modifier(let key):
@@ -293,7 +290,13 @@ extension SystemShortcuts {
 
         func parameters(_ record: [String: Any]) -> (keyCode: Int, flags: UInt)? {
             guard let value = record["value"] as? [String: Any],
-                  let raw = value["parameters"] as? [Any], raw.count >= 3,
+                  let raw = value["parameters"] as? [Any] else { return nil }
+            // A double press of a modifier key has also been seen written as type
+            // "modifier" with two parameters, the flags and their inverse.
+            if value["type"] as? String == "modifier", let flags = (raw.first as? NSNumber)?.uintValue {
+                return (0xFFFF, flags & 0xFFFF_FFFF)
+            }
+            guard raw.count >= 3,
                   let keyCode = (raw[1] as? NSNumber)?.intValue,
                   let flags = (raw[2] as? NSNumber)?.uintValue else { return nil }
             return (keyCode, flags)
@@ -462,11 +465,18 @@ struct VoiceShortcutStatus: Equatable, Sendable {
     }
 
     static func evaluate(toggle: VoiceShortcut?, hold: VoiceShortcut?, system: SystemShortcuts) -> VoiceShortcutStatus {
-        func item(_ shortcut: VoiceShortcut?, _ role: VoiceShortcutRole, other: VoiceShortcut?) -> Item {
+        func item(_ shortcut: VoiceShortcut?, _ role: VoiceShortcutRole) -> Item {
             guard let shortcut else { return Item(shortcut: nil, conflicts: []) }
             return Item(shortcut: shortcut, conflicts: VoiceShortcutValidator.conflicts(
-                for: shortcut, role: role, other: other, system: system))
+                for: shortcut, role: role, system: system))
         }
-        return VoiceShortcutStatus(toggle: item(toggle, .toggle, other: hold), hold: item(hold, .hold, other: toggle))
+        return VoiceShortcutStatus(toggle: item(toggle, .toggle), hold: item(hold, .hold))
+    }
+
+    /// The one chord that is both shortcuts, when they are the same and usable:
+    /// tap it to start and stop, hold it to talk.
+    var combined: VoiceShortcut? {
+        guard let shortcut = toggle.usable, shortcut == hold.usable, case .chord = shortcut.trigger else { return nil }
+        return shortcut
     }
 }

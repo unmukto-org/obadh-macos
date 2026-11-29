@@ -109,7 +109,9 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
 
     private final class Dictation {
         let id: String
-        let mode: Mode
+        /// A press of the combined shortcut starts as `.toggle` and becomes
+        /// `.hold` if it is still down after the tap window.
+        var mode: Mode
         let client: IMKTextInput
         let capture: any VoiceAudioCapturing
         let recognizer: any VoiceRecognizing
@@ -216,7 +218,8 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
             recentDictationTail = nil
 
             let result = machine.keyDown(
-                keyCode: event.keyCode, flags: event.modifierFlags.rawValue, isRepeat: event.isARepeat)
+                keyCode: event.keyCode, flags: event.modifierFlags.rawValue, isRepeat: event.isARepeat,
+                at: environment.now())
             perform(result.actions, client: client, host: host)
             scheduleMachineTimer()
             var outcome = HandleResult.notHandled
@@ -296,6 +299,14 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
                 } else {
                     if dictation != nil { finishNow() }
                     start(.toggle, client: client, host: host)
+                }
+            case .continueAsHold:
+                // The press that started this dictation is being held: from here
+                // it ends when the shortcut is let go. A press that stopped one
+                // leaves nothing to convert.
+                if let dictation, dictation.mode == .toggle, !dictation.isFinishing {
+                    dictation.mode = .hold
+                    log.notice("voice: the shortcut is held; listening until it is let go")
                 }
             }
         }

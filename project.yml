@@ -176,6 +176,7 @@ targets:
       - path: Sources/Shared/VoiceShortcut.swift
       - path: Sources/Shared/VoiceShortcutValidator.swift
       - path: Sources/Shared/VoiceSettings.swift
+      - path: Sources/Shared/VoiceTutorialCopy.swift
       # Updates: everything that decides what may be installed.
       - path: Sources/Shared/ReleaseIdentity.swift
       - path: Sources/Shared/ReleaseVersion.swift

@@ -7,7 +7,7 @@ struct VoiceShortcutMachineTests {
 
     private func machine(
         toggle: VoiceShortcut? = VoiceSettings.defaultToggleShortcut,
-        hold: VoiceShortcut? = VoiceSettings.defaultHoldShortcut
+        hold: VoiceShortcut? = .modifier(.rightOption)
     ) -> VoiceShortcutMachine {
         VoiceShortcutMachine(toggle: toggle, hold: hold)
     }
@@ -300,6 +300,169 @@ struct VoiceShortcutMachineTests {
         #expect(machine.tick(at: 2, flags: Flag.control, mouseDown: false) == [.endHold])
     }
 
+    // MARK: One chord for both (the default)
+
+    private var combined: VoiceShortcutMachine {
+        VoiceShortcutMachine(toggle: VoiceSettings.defaultToggleShortcut, hold: VoiceSettings.defaultHoldShortcut)
+    }
+    private let window = VoiceShortcutMachine.defaultTapWindow
+    private let chord = Flag.leftControl | Flag.leftOption
+
+    @Test func theDefaultsAreOneChord() {
+        #expect(combined.isCombined)
+        #expect(!machine().isCombined)
+        #expect(!machine(hold: .chord(Key.d, [.control, .option])).isCombined)
+        #expect(!machine(toggle: nil, hold: VoiceSettings.defaultHoldShortcut).isCombined)
+    }
+
+    /// Listening starts at the key down, before tap or hold is known.
+    @Test func thePressStartsAtOnce() {
+        var machine = combined
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 5)
+                == .init(actions: [.toggle], consumed: true))
+        #expect(!machine.isHolding)
+        #expect(abs((machine.tickInterval(at: 5) ?? 0) - window) < 0.001)
+    }
+
+    /// Modifiers let go inside the window: a tap. Nothing ends; the next press
+    /// stops it.
+    @Test(arguments: [Key.leftControl, Key.leftOption])
+    func aTapKeepsListeningUntilTheNextPress(released: UInt16) {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 5)
+        let left = released == Key.leftControl ? Flag.leftOption : Flag.leftControl
+        #expect(machine.flagsChanged(keyCode: released, flags: left, at: 5.12).isEmpty)
+        #expect(machine.tickInterval(at: 5.12) == nil)
+        #expect(machine.tick(at: 6, flags: 0, mouseDown: false).isEmpty)
+        #expect(machine.flagsChanged(keyCode: Key.leftOption, flags: 0, at: 6.1).isEmpty)
+        #expect(!machine.isHolding)
+        // The second press is a toggle again: the coordinator stops on it.
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 9)
+                == .init(actions: [.toggle], consumed: true))
+    }
+
+    /// Still down after the window: a hold. Letting go of either modifier ends it.
+    @Test(arguments: [Key.leftControl, Key.leftOption])
+    func aHoldEndsWhenEitherModifierIsReleased(released: UInt16) {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 5)
+        #expect(machine.tick(at: 5 + window / 2, flags: chord, mouseDown: false).isEmpty)
+        #expect(machine.tick(at: 5 + window, flags: chord, mouseDown: false) == [.continueAsHold])
+        #expect(machine.isHolding)
+        #expect(machine.tickInterval(at: 6) == 0.1)
+        #expect(machine.tick(at: 7, flags: chord, mouseDown: false).isEmpty)
+        let left = released == Key.leftControl ? Flag.leftOption : Flag.leftControl
+        #expect(machine.flagsChanged(keyCode: released, flags: left, at: 8) == [.endHold])
+        #expect(!machine.isHolding)
+        #expect(machine.flagsChanged(keyCode: Key.leftControl, flags: 0, at: 8.1).isEmpty)
+    }
+
+    /// The right-hand Control and Option are the same modifiers.
+    @Test func eitherSideOfTheKeyboardCounts() {
+        var machine = combined
+        let right = Flag.rightControl | Flag.rightOption
+        #expect(machine.keyDown(keyCode: Key.v, flags: right, isRepeat: false, at: 0)
+                == .init(actions: [.toggle], consumed: true))
+        #expect(machine.tick(at: window, flags: right, mouseDown: false) == [.continueAsHold])
+        // Swapping one side for the other mid-hold keeps both modifiers down.
+        #expect(machine.flagsChanged(keyCode: Key.leftOption, flags: right | Flag.leftOption, at: 1).isEmpty)
+        #expect(machine.flagsChanged(keyCode: Key.rightOption, flags: Flag.rightControl | Flag.leftOption, at: 1.1).isEmpty)
+        #expect(machine.isHolding)
+        #expect(machine.flagsChanged(keyCode: 62, flags: Flag.leftOption, at: 2) == [.endHold])
+    }
+
+    /// V repeats while it is held. Never typed, never a second toggle.
+    @Test func keyRepeatIsSwallowedBeforeAndAfterTheWindow() {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0)
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: true, at: 0.2) == .init(actions: [], consumed: true))
+        #expect(machine.tick(at: window, flags: chord, mouseDown: false) == [.continueAsHold])
+        for step in 1...5 {
+            #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: true, at: 0.4 + Double(step) * 0.08)
+                    == .init(actions: [], consumed: true))
+        }
+        #expect(machine.isHolding)
+        #expect(machine.flagsChanged(keyCode: Key.leftOption, flags: Flag.leftControl, at: 2) == [.endHold])
+        // After a tap, a held second press repeats too: one toggle only.
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 3)
+        _ = machine.flagsChanged(keyCode: Key.leftOption, flags: Flag.leftControl, at: 3.1)
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 5)
+                == .init(actions: [.toggle], consumed: true))
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: true, at: 5.5) == .init(actions: [], consumed: true))
+    }
+
+    /// A release that was never delivered, inside the window: the clock sees the
+    /// modifiers are up and calls it a tap.
+    @Test func aLostReleaseInsideTheWindowIsATap() {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0)
+        #expect(machine.tick(at: window, flags: Flag.leftControl, mouseDown: false).isEmpty)
+        #expect(!machine.isHolding)
+        #expect(machine.tickInterval(at: window) == nil)
+    }
+
+    /// And after it: the poll ends the hold.
+    @Test func aLostReleaseDuringTheHoldEndsIt() {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0)
+        _ = machine.tick(at: window, flags: chord, mouseDown: false)
+        #expect(machine.tick(at: 1, flags: 0, mouseDown: false) == [.endHold])
+    }
+
+    /// Pressed twice quickly with the modifiers kept down: start, then stop.
+    @Test func aSecondPressInsideTheWindowTogglesAgain() {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0)
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0.2)
+                == .init(actions: [.toggle], consumed: true))
+    }
+
+    /// Another key inside the window settles it as a tap; the key is not taken.
+    @Test func anotherKeyInsideTheWindowMakesItATap() {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0)
+        #expect(machine.keyDown(keyCode: Key.a, flags: chord, isRepeat: false, at: 0.1) == .init())
+        #expect(machine.tick(at: 1, flags: chord, mouseDown: false).isEmpty)
+        #expect(!machine.isHolding)
+    }
+
+    /// Another key during the hold ends the dictation at once, as with any hold.
+    @Test func anotherKeyDuringTheHoldInterruptsIt() {
+        var machine = combined
+        _ = machine.keyDown(keyCode: Key.v, flags: chord, isRepeat: false, at: 0)
+        _ = machine.tick(at: window, flags: chord, mouseDown: false)
+        #expect(machine.keyDown(keyCode: Key.a, flags: chord, isRepeat: false, at: 1)
+                == .init(actions: [.interruptHold], consumed: false))
+        #expect(machine.flagsChanged(keyCode: Key.leftOption, flags: Flag.leftControl, at: 2).isEmpty)
+    }
+
+    /// The chord with an extra modifier is a different shortcut.
+    @Test func theChordNeedsExactlyItsModifiersToStart() {
+        var machine = combined
+        #expect(machine.keyDown(keyCode: Key.v, flags: chord | Flag.shift, isRepeat: false, at: 0) == .init())
+        #expect(machine.keyDown(keyCode: Key.v, flags: Flag.leftControl, isRepeat: false, at: 0) == .init())
+    }
+
+    // MARK: A Command key held alone
+
+    /// Command begins more shortcuts than any other key, so it waits longer.
+    @Test func aCommandKeyWaitsLongerThanOptionBeforeItCountsAsHeld() {
+        var machine = machine(hold: .modifier(.rightCommand))
+        let wait = VoiceShortcutMachine.commandHoldDelay
+        #expect(wait > VoiceShortcutMachine.defaultHoldDelay)
+        #expect(machine.effectiveHoldDelay == wait)
+        _ = machine.flagsChanged(keyCode: Key.rightCommand, flags: Flag.rightCommand, at: 0)
+        #expect(machine.tick(at: VoiceShortcutMachine.defaultHoldDelay + 0.05, flags: Flag.rightCommand, mouseDown: false).isEmpty)
+        #expect(machine.tick(at: wait, flags: Flag.rightCommand, mouseDown: false) == [.startHold])
+
+        // ⌘C pressed slowly, but inside the wait: never a hold.
+        var slow = self.machine(hold: .modifier(.rightCommand))
+        _ = slow.flagsChanged(keyCode: Key.rightCommand, flags: Flag.rightCommand, at: 0)
+        #expect(slow.keyDown(keyCode: 8, flags: Flag.rightCommand, isRepeat: false, at: 0.3) == .init())
+        #expect(slow.tick(at: 1, flags: Flag.rightCommand, mouseDown: false).isEmpty)
+        #expect(self.machine().effectiveHoldDelay == VoiceShortcutMachine.defaultHoldDelay)
+    }
+
     @Test func aRepeatingChordKeyDoesNotStartAHold() {
         var machine = chordHold
         // The first event seen is already a repeat (the field got focus mid-press).
@@ -358,7 +521,7 @@ struct VoiceShortcutCaptureTests {
         let outcome = capture.keyDown(keyCode: Key.a, flags: 0, characters: "a")
         #expect(outcome == .candidate(.chord(Key.a, [])))
         guard case .candidate(let shortcut) = outcome else { return }
-        #expect(VoiceShortcutValidator.conflicts(for: shortcut, role: .toggle, other: nil, system: .none) == [.typingKey])
+        #expect(VoiceShortcutValidator.conflicts(for: shortcut, role: .toggle, system: .none) == [.typingKey])
     }
 
     @Test func keysThatPrintNothingGetNoLabel() {

@@ -12,7 +12,12 @@ import Foundation
 /// - a hold on a lone modifier key starts once the key has stayed down, alone,
 ///   for `holdDelay`, and ends when that key comes up;
 /// - a hold on a chord starts at its key down and ends when one of its modifiers
-///   comes up, which is the only release of it that can be seen.
+///   comes up, which is the only release of it that can be seen;
+/// - when both shortcuts are the same chord, which is the default, the one press
+///   does both. Listening starts at the key down either way, so no first syllable
+///   waits on the decision. Modifiers let go within `tapWindow` make it a tap:
+///   listening goes on until the next press. Still down after it, it is a hold:
+///   letting go of a modifier ends it.
 ///
 /// Any other key pressed while a modifier is held means the modifier was for that
 /// key (⌥←, ⌥⌫, a chord), not for talking. Before the hold has started that just
@@ -28,6 +33,10 @@ struct VoiceShortcutMachine {
         case interruptHold
         /// The toggle shortcut: start, or stop if already listening.
         case toggle
+        /// The press that just toggled has stayed down past `tapWindow`: the
+        /// dictation it started is a hold from here on, and `endHold` follows when
+        /// a modifier comes up. Nothing to do if that press stopped a dictation.
+        case continueAsHold
     }
 
     struct KeyResult: Equatable {
@@ -43,9 +52,39 @@ struct VoiceShortcutMachine {
     /// enough to be over before a person has drawn breath to speak.
     static let defaultHoldDelay: TimeInterval = 0.18
 
+    /// The same, for a Command key. Command begins far more shortcuts than Option
+    /// or Control, and some of them (⌘Tab, ⌘Space) are taken by macOS before an
+    /// input method sees their key, so only the wait protects them. 0.4 s is the
+    /// length macOS itself waits before it treats a key as held (the default delay
+    /// before a key repeats).
+    static let commandHoldDelay: TimeInterval = 0.4
+
+    /// With one chord for both shortcuts: how long after the key down the chord's
+    /// modifiers may stay down and the press still count as a tap. A chord pressed
+    /// as a shortcut is let go within a quarter of a second or so; nobody says a
+    /// word and lets go in less than this, so a real hold is never mistaken for a
+    /// tap either. docs/voice-typing.md has the reasoning.
+    static let defaultTapWindow: TimeInterval = 0.35
+
     var toggle: VoiceShortcut?
     var hold: VoiceShortcut?
-    var holdDelay: TimeInterval = defaultHoldDelay
+    /// Nil follows the key: `commandHoldDelay` for a Command key, otherwise
+    /// `defaultHoldDelay`.
+    var holdDelay: TimeInterval?
+    var tapWindow: TimeInterval = defaultTapWindow
+
+    /// The wait before a lone modifier key counts as held.
+    var effectiveHoldDelay: TimeInterval {
+        if let holdDelay { return holdDelay }
+        if case .modifier(let key)? = hold?.trigger, key.modifier == .command { return Self.commandHoldDelay }
+        return Self.defaultHoldDelay
+    }
+
+    /// One chord is both shortcuts: tap it to start and stop, or hold it to talk.
+    var isCombined: Bool {
+        guard let toggle, let hold, case .chord = toggle.trigger else { return false }
+        return toggle.trigger == hold.trigger
+    }
 
     private enum State: Equatable {
         case idle
@@ -55,6 +94,9 @@ struct VoiceShortcutMachine {
         case holdingModifier
         /// Listening on a held chord.
         case holdingChord
+        /// The combined chord was just pressed and its modifiers are still down.
+        /// Tap or hold is not known yet.
+        case undecided(since: TimeInterval)
         /// The modifier key is down but was used for something else. Nothing more
         /// happens until it comes up.
         case spent
@@ -77,7 +119,8 @@ struct VoiceShortcutMachine {
     /// is waiting on the clock.
     func tickInterval(at now: TimeInterval) -> TimeInterval? {
         switch state {
-        case .pending(let since): max(0.005, since + holdDelay - now)
+        case .pending(let since): max(0.005, since + effectiveHoldDelay - now)
+        case .undecided(let since): max(0.005, since + tapWindow - now)
         // A release can go unseen (focus moved mid-hold), so a hold is also polled.
         case .holdingModifier, .holdingChord: 0.1
         case .idle, .spent: nil
@@ -87,7 +130,7 @@ struct VoiceShortcutMachine {
     // MARK: Events
 
     /// A key down. `flags` is the event's raw modifier flags.
-    mutating func keyDown(keyCode: UInt16, flags: UInt, isRepeat: Bool) -> KeyResult {
+    mutating func keyDown(keyCode: UInt16, flags: UInt, isRepeat: Bool, at now: TimeInterval = 0) -> KeyResult {
         let modifiers = VoiceShortcut.Modifiers(cocoaFlags: flags)
         var result = KeyResult()
 
@@ -112,13 +155,25 @@ struct VoiceShortcutMachine {
             }
             state = .idle
             result.actions.append(.interruptHold)
+        case .undecided:
+            if matches(hold), isRepeat {
+                // The chord's key repeating before the tap window is up.
+                result.consumed = true
+                return result
+            }
+            // Pressed again, or another key: the first press was a tap. A second
+            // press toggles below; another key is the dictation's to deal with.
+            state = .idle
         case .idle, .spent:
             break
         }
 
         if matches(toggle) {
             result.consumed = true
-            if !isRepeat { result.actions.append(.toggle) }
+            if !isRepeat {
+                result.actions.append(.toggle)
+                if isCombined { state = .undecided(since: now) }
+            }
         } else if matches(hold), state == .idle {
             result.consumed = true
             if !isRepeat {
@@ -182,6 +237,10 @@ struct VoiceShortcutMachine {
                 state = .idle
                 return [.endHold]
             }
+            if case .undecided = state, !modifiers.isSuperset(of: required) {
+                // Let go inside the tap window: a tap. Listening goes on.
+                state = .idle
+            }
             return []
 
         case nil:
@@ -201,7 +260,7 @@ struct VoiceShortcutMachine {
                 modifierKeyDown = false
                 return []
             }
-            guard now - since >= holdDelay - 0.001 else { return [] }
+            guard now - since >= effectiveHoldDelay - 0.001 else { return [] }
             // A click with the modifier down (⌥-click, ⌥-drag) is not a hold.
             guard !mouseDown, modifiers == key.modifier else {
                 state = .spent
@@ -220,6 +279,16 @@ struct VoiceShortcutMachine {
             guard !modifiers.isSuperset(of: required) else { return [] }
             state = .idle
             return [.endHold]
+
+        case (.undecided(let since), .chord(_, let required)?):
+            guard modifiers.isSuperset(of: required) else {
+                // The release was not delivered, but it happened: a tap.
+                state = .idle
+                return []
+            }
+            guard now - since >= tapWindow - 0.001 else { return [] }
+            state = .holdingChord
+            return [.continueAsHold]
 
         default:
             return []

@@ -12,10 +12,9 @@ struct VoiceShortcutValidatorTests {
     private func conflicts(
         _ shortcut: VoiceShortcut,
         _ role: VoiceShortcutRole = .toggle,
-        other: VoiceShortcut? = nil,
         system: SystemShortcuts? = nil
     ) -> [Conflict] {
-        VoiceShortcutValidator.conflicts(for: shortcut, role: role, other: other, system: system ?? stock)
+        VoiceShortcutValidator.conflicts(for: shortcut, role: role, system: system ?? stock)
     }
 
     private func hotkey(_ enabled: Bool, _ ascii: Int, _ keyCode: Int, _ flags: Int) -> [String: Any] {
@@ -32,6 +31,9 @@ struct VoiceShortcutValidatorTests {
         #expect(!status.hasConflict)
         #expect(status.toggle.usable == VoiceSettings.defaultToggleShortcut)
         #expect(status.hold.usable == VoiceSettings.defaultHoldShortcut)
+        // One chord, for both.
+        #expect(VoiceSettings.defaultHoldShortcut == VoiceSettings.defaultToggleShortcut)
+        #expect(status.combined == VoiceSettings.defaultToggleShortcut)
     }
 
     /// This Mac's real preferences read without trouble. Reads only. What they
@@ -241,20 +243,38 @@ struct VoiceShortcutValidatorTests {
 
     // MARK: The two voice shortcuts against each other
 
-    @Test func refusesTheSameKeysForBothVoiceShortcuts() {
+    /// One chord may be both shortcuts: tapped to start and stop, held to talk.
+    @Test func theSameChordMayBeBothVoiceShortcuts() {
         let chord = VoiceShortcut.chord(Key.d, [.control, .option])
-        #expect(conflicts(chord, .toggle, other: chord) == [.otherVoiceShortcut(.hold)])
-        #expect(conflicts(chord, .hold, other: chord) == [.otherVoiceShortcut(.toggle)])
-        // The label does not make them different.
-        #expect(conflicts(.chord(Key.d, [.control, .option], label: "ড"), .hold, other: chord)
-                == [.otherVoiceShortcut(.toggle)])
-        // A different chord, or a chord beside a lone modifier, is fine.
-        #expect(conflicts(chord, .hold, other: VoiceSettings.defaultToggleShortcut).isEmpty)
-        #expect(conflicts(VoiceSettings.defaultToggleShortcut, .toggle, other: .modifier(.rightOption)).isEmpty)
-
         let both = VoiceShortcutStatus.evaluate(toggle: chord, hold: chord, system: stock)
-        #expect(both.toggle.usable == nil && both.hold.usable == nil)
-        #expect(both.hasConflict)
+        #expect(both.toggle.usable == chord && both.hold.usable == chord)
+        #expect(!both.hasConflict)
+        #expect(both.combined == chord)
+        // The label does not make them different.
+        let labelled = VoiceShortcutStatus.evaluate(
+            toggle: chord, hold: .chord(Key.d, [.control, .option], label: "ড"), system: stock)
+        #expect(labelled.combined == chord)
+
+        // Different shortcuts are not combined.
+        let apart = VoiceShortcutStatus.evaluate(toggle: chord, hold: .modifier(.rightOption), system: stock)
+        #expect(apart.combined == nil && !apart.hasConflict)
+        #expect(VoiceShortcutStatus.evaluate(toggle: chord, hold: nil, system: stock).combined == nil)
+    }
+
+    /// Being the same as the other shortcut excuses nothing else: every other
+    /// refusal still applies to each role.
+    @Test func aSharedChordIsStillCheckedAgainstEverythingElse() {
+        let taken = VoiceShortcut.chord(Key.space, [.control, .option])
+        let status = VoiceShortcutStatus.evaluate(toggle: taken, hold: taken, system: stock)
+        #expect(status.toggle.conflicts == [.systemShortcut("Select next source in Input menu")])
+        #expect(status.hold.conflicts == [.systemShortcut("Select next source in Input menu")])
+        #expect(status.combined == nil)
+        // A key with no modifier to let go of can be tapped but not held.
+        let f13 = VoiceShortcut.chord(Key.f13, [])
+        let bare = VoiceShortcutStatus.evaluate(toggle: f13, hold: f13, system: stock)
+        #expect(bare.toggle.usable == f13)
+        #expect(bare.hold.conflicts == [.holdNeedsModifier])
+        #expect(bare.combined == nil)
     }
 
     @Test func aClearedShortcutHasNoConflictAndIsNotUsable() {
@@ -302,6 +322,18 @@ struct VoiceShortcutValidatorTests {
         #expect(conflicts(.modifier(.rightCommand), .hold, system: rightCommandTwice) == [.systemDoublePress("Dictation")])
         #expect(conflicts(.modifier(.rightOption), .hold, system: rightCommandTwice).isEmpty)
 
+        // The other way it is written: type "modifier", the flags and their inverse.
+        func modifierForm(_ flags: UInt) -> [String: Any] {
+            ["enabled": true, "value": ["parameters": [flags, ~flags], "type": "modifier"]]
+        }
+        let written = SystemShortcuts.parse(symbolicHotKeys: ["164": modifierForm(1_048_592)])
+        #expect(conflicts(.modifier(.rightCommand), .hold, system: written) == [.systemDoublePress("Dictation")])
+        #expect(conflicts(.modifier(.rightControl), .hold, system: written).isEmpty)
+        let eitherCommand = SystemShortcuts.parse(symbolicHotKeys: ["164": modifierForm(1_048_576)])
+        #expect(conflicts(.modifier(.rightCommand), .hold, system: eitherCommand) == [.systemDoublePress("Dictation")])
+        // None of it touches a chord.
+        #expect(conflicts(VoiceSettings.defaultToggleShortcut, .hold, system: eitherCommand).isEmpty)
+
         // Switched off, as on this Mac ([65535, 65535, 0], disabled): nothing.
         let off = SystemShortcuts.parse(symbolicHotKeys: ["164": hotkey(false, 65535, 65535, 0)])
         #expect(off.doublePresses.isEmpty)
@@ -311,7 +343,7 @@ struct VoiceShortcutValidatorTests {
     @Test func everyConflictHasAPlainSentence() {
         let all: [Conflict] = [
             .typingKey, .menuShortcut, .standardShortcut("x"), .systemShortcut("x"), .appShortcut("x"),
-            .otherVoiceShortcut(.hold), .obadhKey("x"), .unsuitableModifierKey(.leftShift),
+            .obadhKey("x"), .unsuitableModifierKey(.leftShift),
             .unsuitableModifierKey(.capsLock), .unsuitableModifierKey(.function),
             .unsuitableModifierKey(.leftCommand), .systemDoublePress("x"), .holdNeedsModifier, .toggleNeedsKey,
         ]

@@ -106,16 +106,26 @@ struct VoiceShortcutModelTests {
 /// The stored configuration. It lives in Obadh's own preferences and only changes
 /// when the user changes it.
 struct VoiceSettingsTests {
-    @Test func aFirstRunIsOffWithTheDefaultShortcuts() {
+    @Test func aFirstRunIsOnWithOneChordForBothShortcuts() {
         let scratch = ScratchDefaults()
         let settings = scratch.settings
-        #expect(!settings.isEnabled)
+        #expect(VoiceSettings.defaultEnabled)
+        #expect(settings.isEnabled)
         #expect(settings.shortcut(for: .toggle) == .chord(Key.v, [.control, .option]))
-        #expect(settings.shortcut(for: .hold) == .modifier(.rightOption))
+        #expect(settings.shortcut(for: .hold) == .chord(Key.v, [.control, .option]))
+        // No lone modifier key by default.
+        if case .modifier = VoiceSettings.defaultHoldShortcut.trigger { Issue.record("the default hold is a lone modifier") }
         #expect(!settings.isCustomized(.toggle))
         #expect(!settings.isCustomized(.hold))
         // Nothing is written by reading.
         #expect((scratch.defaults.persistentDomain(forName: scratch.name) ?? [:]).isEmpty)
+    }
+
+    /// Off is a choice like any other, and is kept.
+    @Test func turningItOffIsStored() {
+        let scratch = ScratchDefaults()
+        scratch.settings.isEnabled = false
+        #expect(!VoiceSettings(defaults: UserDefaults(suiteName: scratch.name)!).isEnabled)
     }
 
     @Test func storesWhatWasChosenAndReadsItBack() {

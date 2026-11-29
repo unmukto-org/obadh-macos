@@ -19,10 +19,13 @@ struct VoiceSettingsModelTests {
     @Test func theSwitchIsStoredAndAnnounced() {
         let scratch = ScratchDefaults(), changes = Changes()
         let model = model(scratch, changes: changes)
-        #expect(!model.isEnabled)
+        #expect(model.isEnabled, "on until turned off")
+        model.setEnabled(false)
+        #expect(!scratch.settings.isEnabled)
+        #expect(changes.count == 1)
         model.setEnabled(true)
         #expect(scratch.settings.isEnabled)
-        #expect(changes.count == 1)
+        #expect(changes.count == 2)
     }
 
     @Test func aFreeShortcutIsStoredAndRecordingEnds() {
@@ -64,14 +67,29 @@ struct VoiceSettingsModelTests {
         #expect(scratch.settings.shortcut(for: .toggle) == .chord(Key.d, [.control, .option]))
     }
 
-    @Test func theOtherVoiceShortcutCannotBeTakenTwice() {
+    /// The same chord for both is the default arrangement, and can be recorded.
+    @Test func theSameChordCanBeRecordedForBoth() {
         let scratch = ScratchDefaults()
         scratch.settings.setShortcut(.chord(Key.d, [.control, .option]), for: .hold)
         let model = model(scratch)
+        #expect(model.status.combined == nil)
         model.startRecording(.toggle)
         model.apply(.candidate(.chord(Key.d, [.control, .option])))
-        #expect(model.refusal == "⌃⌥D: That is already the Hold to talk shortcut.")
-        #expect(scratch.settings.shortcut(for: .toggle) == VoiceSettings.defaultToggleShortcut)
+        #expect(model.refusal == nil && model.recording == nil)
+        #expect(scratch.settings.shortcut(for: .toggle) == .chord(Key.d, [.control, .option]))
+        #expect(model.status.combined == .chord(Key.d, [.control, .option]))
+    }
+
+    /// A lone modifier key is still there for whoever wants one to hold.
+    @Test func aLoneModifierKeyCanStillBeRecordedForHold() {
+        let scratch = ScratchDefaults()
+        let model = model(scratch)
+        #expect(model.status.combined == VoiceSettings.defaultToggleShortcut)
+        model.startRecording(.hold)
+        model.apply(.candidate(.modifier(.rightOption)))
+        #expect(model.refusal == nil)
+        #expect(scratch.settings.shortcut(for: .hold) == .modifier(.rightOption))
+        #expect(model.status.combined == nil)
     }
 
     @Test func aUsersOwnAppShortcutIsRefused() {

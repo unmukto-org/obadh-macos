@@ -107,8 +107,7 @@ final class VoiceSettingsModel: ObservableObject {
             settings.setShortcut(nil, for: role)
             commit()
         case .candidate(let shortcut):
-            let conflicts = VoiceShortcutValidator.conflicts(
-                for: shortcut, role: role, other: settings.shortcut(for: role.other), system: system())
+            let conflicts = VoiceShortcutValidator.conflicts(for: shortcut, role: role, system: system())
             if let first = conflicts.first {
                 // Refused. Nothing is stored and recording goes on.
                 refusal = "\(shortcut.displayString): \(first.message)"
@@ -161,6 +160,12 @@ struct VoiceSettingsSection: View {
                 shortcutRow(.hold)
                 shortcutRow(.toggle)
 
+                if let hint = usageHint {
+                    Text(hint)
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                }
+
                 if let refusal = model.refusal {
                     Label(refusal, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -210,6 +215,12 @@ struct VoiceSettingsSection: View {
                 }
             }
         }
+    }
+
+    /// How the shortcuts are used, in one line. With one chord for both, which is
+    /// how Obadh ships, the two rows above show the same keys, and this says why.
+    private var usageHint: String? {
+        VoiceTutorialCopy.usage(model.status)
     }
 
     /// A shortcut that was fine when it was set and collides now, because

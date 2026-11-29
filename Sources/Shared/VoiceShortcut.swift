@@ -2,9 +2,9 @@ import Foundation
 
 /// A keyboard shortcut for voice typing.
 ///
-/// Two shapes, because the two ways of dictating want different keys:
-/// - a chord, modifiers plus one key (⌃⌥V), pressed once;
-/// - a single modifier key on its own (Right Option), held down.
+/// Two shapes:
+/// - a chord, modifiers plus one key (⌃⌥V), tapped or held;
+/// - a single modifier key on its own (Right Option), which can only be held.
 ///
 /// Keys are stored by virtual key code, so a shortcut means a place on the
 /// keyboard and keeps working when the keyboard layout changes. `keyLabel` is what
@@ -277,6 +277,4 @@ enum VoiceShortcutRole: String, CaseIterable, Sendable {
         case .hold: "Hold to talk"
         }
     }
-
-    var other: VoiceShortcutRole { self == .toggle ? .hold : .toggle }
 }

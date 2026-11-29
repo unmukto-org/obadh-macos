@@ -21,10 +21,15 @@ final class VoiceHarness: @unchecked Sendable {
     var captureError: Error?
     private(set) var coordinator: VoiceTypingCoordinator!
 
-    init(text: String = "", enabled: Bool = true, permission: VoiceMicrophonePermissionState = .granted) {
+    /// `hold` is Right Option unless a test says otherwise, so the tests of a held
+    /// modifier key and of the toggle each see one thing. Nil leaves both shortcuts
+    /// as a new install has them: one chord for both. `enabled` nil stores nothing.
+    init(text: String = "", enabled: Bool? = true, permission: VoiceMicrophonePermissionState = .granted,
+         hold: VoiceShortcut? = .modifier(.rightOption)) {
         client = VoiceFakeClient(text: text)
         self.permission = FakePermission(permission)
-        scratch.settings.isEnabled = enabled
+        if let enabled { scratch.settings.isEnabled = enabled }
+        if let hold { scratch.settings.setShortcut(hold, for: .hold) }
         let harness = self
         let unused = URL(fileURLWithPath: "/unused")
         coordinator = VoiceTypingCoordinator(environment: .init(
@@ -479,6 +484,147 @@ struct VoiceTypingCoordinatorTests {
         #expect(harness.coordinator.mode == .toggle)
         #expect(harness.captures.count == 1)
         #expect(harness.recognizer.finishes.isEmpty)
+    }
+
+    // MARK: One chord for both (a new install)
+
+    private let chord = Flag.leftControl | Flag.leftOption
+
+    /// ⌃⌥V down with both modifiers, as the events arrive.
+    private func pressChord(_ harness: VoiceHarness) {
+        harness.modifier(Key.leftControl, Flag.leftControl)
+        harness.modifier(Key.leftOption, chord)
+        #expect(harness.key("v", Key.v, flags: chord) == .consumed)
+    }
+
+    @Test func aNewInstallIsOnWithOneChord() {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        #expect(harness.coordinator.isAvailable)
+        #expect(harness.coordinator.wantsModifierEvents)
+        #expect(harness.coordinator.shortcutStatus.combined == VoiceSettings.defaultToggleShortcut)
+        #expect(!harness.coordinator.shortcutStatus.hasConflict)
+    }
+
+    /// The microphone opens and the indicator shows at the key down, whichever
+    /// way the press turns out.
+    @Test func thePressStartsListeningAtOnce() async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        pressChord(harness)
+        #expect(harness.coordinator.isDictating)
+        #expect(harness.capture.isRunning)
+        #expect(harness.indicator.current == .starting)
+        #expect(harness.client.calls.isEmpty, "the V is not typed")
+    }
+
+    @Test func aTapListensUntilTheNextTap() async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        pressChord(harness)
+        harness.clock += 0.12
+        harness.modifier(Key.leftOption, Flag.leftControl)
+        harness.modifier(Key.leftControl, 0)
+        harness.advance(1)
+        #expect(harness.coordinator.mode == .toggle)
+        #expect(harness.coordinator.isDictating, "letting go after a tap ends nothing")
+        await harness.startAudio()
+        await harness.say("আমি ভাত", stable: "আমি")
+        // Hands-free, so a punctuation key places a mark.
+        #expect(harness.key(".", 47) == .consumed)
+
+        harness.recognizer.finalText = "আমি ভাত"
+        pressChord(harness)
+        #expect(harness.recognizer.finishes == [true])
+        harness.coordinator.completePostRoll()
+        await drainMainQueue()
+        #expect(!harness.coordinator.isDictating)
+        #expect(harness.client.committed.hasPrefix("আমি ভাত"))
+        #expect(harness.captures.count == 1)
+        // The stopping press held on is not a new hold.
+        harness.advance(1)
+        harness.modifier(Key.leftOption, Flag.leftControl)
+        #expect(harness.captures.count == 1)
+    }
+
+    @Test(arguments: [Key.leftControl, Key.leftOption])
+    func aHoldListensUntilEitherModifierIsLetGo(released: UInt16) async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        pressChord(harness)
+        await harness.startAudio()
+        harness.advance(VoiceShortcutMachine.defaultTapWindow + 0.01)
+        #expect(harness.coordinator.mode == .hold)
+        #expect(harness.captures.count == 1, "the same dictation, not a second one")
+        await harness.say("আমি", stable: "")
+        // V repeats while held: swallowed, and the dictation goes on.
+        #expect(harness.key("v", Key.v, flags: chord, isRepeat: true) == .consumed)
+        #expect(harness.key("v", Key.v, flags: chord, isRepeat: true) == .consumed)
+        #expect(harness.coordinator.isDictating)
+        // Held, so silence does not end it.
+        harness.advance(VoiceSessionTiming.silenceEndsDictation + 1)
+        #expect(harness.coordinator.isDictating)
+        #expect(harness.client.text == "আমি")
+
+        harness.recognizer.finalText = "আমি ভাত"
+        harness.modifier(released, released == Key.leftControl ? Flag.leftOption : Flag.leftControl)
+        #expect(harness.recognizer.finishes == [true], "the post-roll, as any hold ends")
+        harness.coordinator.completePostRoll()
+        await drainMainQueue()
+        #expect(harness.client.committed == "আমি ভাত")
+        #expect(!harness.coordinator.isDictating)
+        harness.modifier(Key.leftControl, 0)
+        harness.advance(1)
+        #expect(harness.captures.count == 1)
+    }
+
+    /// The release that never arrives (focus moved): the poll ends the hold.
+    @Test func aHeldChordsLostReleaseStillEndsIt() async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        pressChord(harness)
+        harness.advance(VoiceShortcutMachine.defaultTapWindow + 0.01)
+        #expect(harness.coordinator.mode == .hold)
+        harness.flags = 0
+        harness.advance(0.1)
+        #expect(harness.recognizer.finishes == [true])
+    }
+
+    /// A key while the chord is held ends the dictation and is not swallowed.
+    @Test func aKeyDuringAHeldChordEndsIt() async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        pressChord(harness)
+        harness.advance(VoiceShortcutMachine.defaultTapWindow + 0.01)
+        await harness.startAudio()
+        await harness.say("আমি", stable: "")
+        #expect(harness.key("a", Key.a, flags: chord) == .notHandled)
+        #expect(!harness.coordinator.isDictating)
+        #expect(harness.client.committed == "আমি")
+    }
+
+    /// Nothing asks for the microphone, opens it or shows anything until the
+    /// shortcut is actually pressed: not turning the feature on, not a field
+    /// becoming active, not the modifiers going down on their own.
+    @Test func nothingTouchesTheMicrophoneUntilTheShortcutIsPressed() {
+        let harness = VoiceHarness(enabled: nil, permission: .undetermined, hold: nil)
+        harness.coordinator.refreshShortcuts(force: true)
+        harness.modifier(Key.leftControl, Flag.leftControl)
+        harness.modifier(Key.leftOption, chord)
+        harness.advance(2)
+        harness.modifier(Key.leftOption, Flag.leftControl)
+        harness.modifier(Key.leftControl, 0)
+        #expect(harness.key("a", Key.a) == .notHandled)
+        #expect(harness.key("c", 8, flags: Flag.command) == .notHandled)
+        harness.advance(2)
+        #expect(harness.permission.requests == 0)
+        #expect(harness.captures.isEmpty)
+        #expect(harness.recognizers.isEmpty)
+        #expect(harness.indicator.states.isEmpty)
+
+        // The first press asks, and does not listen behind the prompt.
+        pressChord(harness)
+        #expect(harness.permission.requests == 1)
+        #expect(harness.captures.isEmpty)
+        #expect(harness.indicator.current == .notice(.requestingMicrophone))
+        // Held on through the prompt: still nothing.
+        harness.advance(1)
+        #expect(harness.captures.isEmpty)
+        #expect(!harness.coordinator.isDictating)
     }
 
     // MARK: Permission

@@ -15,18 +15,21 @@ struct VoiceSettings {
     static let toggleShortcutKey = "voiceToggleShortcut"
     static let holdShortcutKey = "voiceHoldShortcut"
 
-    /// Off until the user turns it on: a new way to switch the microphone on should
-    /// be chosen, not discovered by holding a key.
-    static let defaultEnabled = false
+    /// On. Nothing listens and macOS is not asked for the microphone until a voice
+    /// shortcut or the menu item is used, and the shortcut is a three-key chord
+    /// that is not pressed by accident. A stored choice, including off, is kept.
+    static let defaultEnabled = true
 
     /// ⌃⌥V, V for voice. Not a macOS shortcut, not a text-editing key, and not one
     /// of the ⌃⌥ keys the common window managers take. docs/voice-typing.md has the
     /// survey behind both defaults.
     static let defaultToggleShortcut = VoiceShortcut.chord(9, [.control, .option], label: "V")
 
-    /// The Right Option key, held. The least used modifier key on a Mac keyboard,
-    /// and nothing in macOS acts on it alone.
-    static let defaultHoldShortcut = VoiceShortcut.modifier(.rightOption)
+    /// The same chord, held: tap ⌃⌥V to start and stop, or hold it while speaking
+    /// (`VoiceShortcutMachine` tells the two apart). One shortcut to learn, and no
+    /// lone modifier key, which not every keyboard has and which sits under other
+    /// shortcuts.
+    static let defaultHoldShortcut = defaultToggleShortcut
 
     static func defaultShortcut(for role: VoiceShortcutRole) -> VoiceShortcut {
         switch role {
