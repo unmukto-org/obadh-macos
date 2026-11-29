@@ -57,6 +57,13 @@ enum VoiceBenchmark {
         return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
+    /// Bytes the allocator has handed out and not got back.
+    private static func inUse() -> Double {
+        var statistics = malloc_statistics_t()
+        malloc_zone_statistics(nil, &statistics)
+        return Double(statistics.size_in_use) / 1_048_576
+    }
+
     private static func cpuSeconds() -> Double {
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
@@ -76,7 +83,7 @@ enum VoiceBenchmark {
     /// the speed a microphone would.
     private static func dictate(
         _ samples: [Float], configuration: VoiceRecognitionPipeline.StreamingConfiguration, paced: Bool
-    ) -> (text: String, load: Double, firstText: Double?, finish: Double, wall: Double) {
+    ) -> (text: String, load: Double, loadCPU: Double, decodeCPU: Double, firstText: Double?, finish: Double) {
         let pipeline = VoiceRecognitionPipeline()
         let collector = Collector()
         pipeline.onStreamingReady = { _ in collector.ready.signal() }
@@ -90,10 +97,12 @@ enum VoiceBenchmark {
         pipeline.onFailure = { _, _ in collector.finished.signal() }
 
         let started = CFAbsoluteTimeGetCurrent()
+        let cpuAtStart = cpuSeconds()
         pipeline.begin(dictationID: "benchmark")
         pipeline.load(streaming: configuration)
         collector.ready.wait()
         let load = CFAbsoluteTimeGetCurrent() - started
+        let cpuAfterLoad = cpuSeconds()
 
         let feedStart = CFAbsoluteTimeGetCurrent()
         let chunk = 800   // 50 ms, what the microphone tap delivers
@@ -116,13 +125,14 @@ enum VoiceBenchmark {
         pipeline.finish(postRoll: false)
         collector.finished.wait()
         let done = CFAbsoluteTimeGetCurrent()
+        let decodeCPU = cpuSeconds() - cpuAfterLoad
         pipeline.cancel()
         pipeline.unload()
         // Where speech starts in the clip, so "first text" is measured from the
         // first sound rather than from leading silence.
         let onset = Double(samples.firstIndex { abs($0) > 0.02 } ?? 0) / 16_000
         let first = collector.lock.withLock { collector.firstTextAt }.map { $0 - feedStart - (paced ? onset : 0) }
-        return (collector.lock.withLock { collector.finalText }, load, first, done - stopped, done - feedStart)
+        return (collector.lock.withLock { collector.finalText }, load, cpuAfterLoad - cpuAtStart, decodeCPU, first, done - stopped)
     }
 
     private static func run(folder: URL, limit: Int) -> Bool {
@@ -146,30 +156,29 @@ enum VoiceBenchmark {
 
         line("clips", "\(clips.count), \(format(audio, 1)) s of audio")
         let idle = footprint()
-        line("memory, idle", "\(format(idle, 1)) MB")
+        line("memory, idle", "\(format(inUse(), 1)) MB in use, \(format(idle, 1)) MB footprint")
 
         // As fast as it will go: how much faster than speech recognition runs.
-        var loads: [Double] = []
-        var loadedPeak = idle
-        let fastCPU = cpuSeconds()
-        let fastStart = CFAbsoluteTimeGetCurrent()
+        var loads: [Double] = [], loadCPU: [Double] = []
+        var decodeCPU = 0.0, decodeWall = 0.0
         for (_, samples) in clips {
+            let before = CFAbsoluteTimeGetCurrent()
             let result = dictate(samples, configuration: configuration, paced: false)
+            decodeWall += CFAbsoluteTimeGetCurrent() - before - result.load
             loads.append(result.load)
-            loadedPeak = max(loadedPeak, footprint())
+            loadCPU.append(result.loadCPU)
+            decodeCPU += result.decodeCPU
         }
-        let fastWall = CFAbsoluteTimeGetCurrent() - fastStart - loads.reduce(0, +)
         line("model load, first", "\(format(loads[0] * 1000, 0)) ms")
-        line("model load, median of the rest", "\(format(median(Array(loads.dropFirst())) * 1000, 0)) ms")
-        line("real-time factor (unpaced)", format(fastWall / audio, 3))
-        line("CPU per second of audio (unpaced)", "\(format((cpuSeconds() - fastCPU) / audio * 1000, 0)) ms")
+        line("model load, median of the rest", "\(format(median(Array(loads.dropFirst())) * 1000, 0)) ms, \(format(median(loadCPU) * 1000, 0)) ms of CPU")
+        line("real-time factor (unpaced)", format(decodeWall / audio, 3))
+        line("CPU per second of audio", "\(format(decodeCPU / audio * 1000, 0)) ms")
 
         // At the speed of speech: what the user would see and what it costs.
         var firsts: [Double] = []
         var finishes: [Double] = []
         var peak = idle
-        let pacedCPU = cpuSeconds()
-        let pacedStart = CFAbsoluteTimeGetCurrent()
+        var listeningCPU = 0.0
         let sampler = DispatchSource.makeTimerSource(queue: .global())
         let peakLock = NSLock()
         sampler.schedule(deadline: .now(), repeating: 0.05)
@@ -182,19 +191,20 @@ enum VoiceBenchmark {
             let result = dictate(samples, configuration: configuration, paced: true)
             if let first = result.firstText { firsts.append(first) }
             finishes.append(result.finish)
+            listeningCPU += result.decodeCPU
             print("  \(name): \(result.text)")
         }
         sampler.cancel()
-        let pacedWall = CFAbsoluteTimeGetCurrent() - pacedStart
-        let pacedCost = cpuSeconds() - pacedCPU
-        line("CPU while dictating", "\(format(pacedCost / pacedWall * 100, 1))% of one core (includes each load)")
+        line("CPU while listening", "\(format(listeningCPU / audio * 100, 1))% of one core")
         if !firsts.isEmpty {
             line("first text after speech starts", "median \(format(median(firsts) * 1000, 0)) ms, worst \(format((firsts.max() ?? 0) * 1000, 0)) ms")
         }
         line("stop to final text", "median \(format(median(finishes) * 1000, 0)) ms, worst \(format((finishes.max() ?? 0) * 1000, 0)) ms")
-        line("memory, peak while dictating", "\(format(peakLock.withLock { peak }, 1)) MB (unpaced runs: \(format(loadedPeak, 1)) MB)")
+        line("memory, peak while dictating", "\(format(peakLock.withLock { peak }, 1)) MB")
         Thread.sleep(forTimeInterval: 0.5)
-        line("memory, after unloading", "\(format(footprint(), 1)) MB")
+        // Freed memory goes back to the allocator, which keeps the emptied pages
+        // until macOS wants them, so the footprint falls later than the use does.
+        line("memory, after unloading", "\(format(inUse(), 1)) MB in use, \(format(footprint(), 1)) MB footprint")
         return true
     }
 }

@@ -1,4 +1,3 @@
-import Carbon.HIToolbox
 import Cocoa
 import InputMethodKit
 import os
@@ -63,13 +62,15 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
         var usesTimers = true
 
         nonisolated(unsafe) static let live = Environment(
-            settings: { .shared() },
+            // This process's own preferences: the coordinator only ever runs in
+            // the input method (and, in tests, in a process with none set).
+            settings: { VoiceSettings(defaults: .standard) },
             systemShortcuts: { .current() },
             permission: SystemMicrophonePermission(),
             makeCapture: { VoiceAudioCapture() },
             makeRecognizer: { VoiceRecognitionPipeline() },
             modelConfiguration: { VoiceModel.configuration() },
-            isSecureInput: { IsSecureEventInputEnabled() },
+            isSecureInput: { VoiceSecureInput.isOnInFrontmostApp },
             modifierFlags: { NSEvent.modifierFlags.rawValue },
             isMouseDown: { NSEvent.pressedMouseButtons != 0 },
             now: { ProcessInfo.processInfo.systemUptime },
@@ -281,16 +282,20 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
         for action in actions {
             switch action {
             case .startHold:
+                // Pressed again while the last dictation is still finishing: that
+                // one is settled as it stands, so this press is not a dead key.
+                if dictation?.isFinishing == true { finishNow() }
                 if dictation == nil { start(.hold, client: client, host: host) }
             case .endHold:
                 if dictation?.mode == .hold { finish() }
             case .interruptHold:
                 if dictation?.mode == .hold { finishNow() }
             case .toggle:
-                if dictation == nil {
-                    start(.toggle, client: client, host: host)
-                } else {
+                if let dictation, !dictation.isFinishing {
                     finish()
+                } else {
+                    if dictation != nil { finishNow() }
+                    start(.toggle, client: client, host: host)
                 }
             }
         }
@@ -432,7 +437,9 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
 
     // MARK: Recognition callbacks (main queue)
 
-    private func received(_ transcript: VoiceTranscript, for id: String) {
+    /// A hypothesis from the recognizer. Internal so a test that must not suspend
+    /// can hand one over directly.
+    func received(_ transcript: VoiceTranscript, for id: String) {
         guard let dictation, dictation.id == id else { return }
         dictation.recognized = transcript
         applyTranscript()

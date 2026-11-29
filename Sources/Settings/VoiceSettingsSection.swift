@@ -25,7 +25,7 @@ final class VoiceSettingsModel: ObservableObject {
     private var monitor: Any?
 
     init(
-        settings: VoiceSettings = .shared(),
+        settings: VoiceSettings = VoiceSettings(defaults: .standard),
         system: @escaping () -> SystemShortcuts = { .current() },
         permission: any VoiceMicrophonePermission = SystemMicrophonePermission(),
         onChange: @escaping () -> Void = { VoiceTypingCoordinator.shared.refreshShortcuts(force: true) }
@@ -219,7 +219,7 @@ struct VoiceSettingsSection: View {
         VoiceShortcutRole.allCases.compactMap { role in
             let item = model.status[role]
             guard let shortcut = item.shortcut, let conflict = item.conflicts.first else { return nil }
-            return "\(shortcut.displayString) is off: \(conflict.message) Choose another, or free it in System Settings."
+            return "\(shortcut.displayString) is paused. \(conflict.message) Choose another, or turn that one off in System Settings."
         }
     }
 }

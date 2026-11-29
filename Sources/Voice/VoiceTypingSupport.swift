@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Cocoa
 import InputMethodKit
 
@@ -175,5 +176,25 @@ enum VoiceClientContext {
         var actual = NSRange(location: NSNotFound, length: 0)
         if let text = client.string(from: range, actualRange: &actual), !text.isEmpty { return text }
         return nil
+    }
+}
+
+/// Whether the app being typed into has secure input on, which is what a password
+/// field turns on.
+///
+/// macOS already keeps input methods out of a password field (it switches to a
+/// plain keyboard layout there), so voice typing cannot normally be asked for in
+/// one. This is the second check. Secure input is a session-wide switch that names
+/// the process holding it, and some apps hold it while in the background (a
+/// terminal with Secure Keyboard Entry, a password manager), so the switch alone
+/// would turn voice typing off everywhere. It counts only when the holder is the
+/// frontmost app. When the holder cannot be read, it is assumed to be.
+enum VoiceSecureInput {
+    static var isOnInFrontmostApp: Bool {
+        guard IsSecureEventInputEnabled() else { return false }
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              let holder = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value,
+              let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return true }
+        return holder == frontmost
     }
 }

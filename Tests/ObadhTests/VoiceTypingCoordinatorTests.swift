@@ -641,6 +641,31 @@ struct VoiceTypingCoordinatorTests {
         #expect(!harness.coordinator.isDictating)
     }
 
+    /// Pressed again in the half second a stop takes: the old dictation is settled
+    /// as it stands and a new one starts, so the press is never a dead key.
+    @Test func aNewPressWhileFinishingSettlesTheOldDictationAndStartsANewOne() async {
+        let toggled = VoiceHarness()
+        toggled.pressToggle()
+        await toggled.say("আমি", stable: "")
+        toggled.pressToggle()
+        #expect(toggled.recognizer.finishes == [true])
+        toggled.pressToggle()
+        #expect(toggled.client.committed == "আমি")
+        #expect(toggled.recognizers.count == 2)
+        #expect(toggled.coordinator.isDictating)
+        await toggled.say("ভাত", stable: "ভাত")
+        #expect(toggled.client.committed == "আমি ভাত")
+
+        let held = VoiceHarness()
+        held.holdRightOption()
+        await held.say("আমি", stable: "")
+        held.releaseRightOption()
+        held.holdRightOption()
+        #expect(held.client.committed == "আমি")
+        #expect(held.recognizers.count == 2)
+        #expect(held.coordinator.mode == .hold)
+    }
+
     // MARK: Focus
 
     @Test func leavingTheFieldEndsTheDictationKeepingTheText() async {
