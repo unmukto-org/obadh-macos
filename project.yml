@@ -170,9 +170,12 @@ targets:
       - path: Sources/Engine/ObadhBridgeClient.swift
       - path: Sources/Engine/BanglaTypingEngine.swift
       - path: Sources/Engine/AutoInsertGate.swift
-      # Voice typing: the recognition pipeline, which the tests run against the
-      # bundled model from audio files.
+      # Voice typing: shortcuts, the session, and the recognition pipeline, which
+      # the tests run against the bundled model from audio files.
       - path: Sources/Voice
+      - path: Sources/Shared/VoiceShortcut.swift
+      - path: Sources/Shared/VoiceShortcutValidator.swift
+      - path: Sources/Shared/VoiceSettings.swift
       # Updates: everything that decides what may be installed.
       - path: Sources/Shared/ReleaseIdentity.swift
       - path: Sources/Shared/ReleaseVersion.swift

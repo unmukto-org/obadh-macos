@@ -1,0 +1,236 @@
+import Foundation
+
+/// Turns the key events the input method receives into voice typing actions.
+///
+/// Pure: events and a clock in, actions out. It owns no timer and touches nothing,
+/// so every path is unit-tested, including the ones that are awkward to produce by
+/// hand (a release that never arrives, a key landing between press and start).
+///
+/// What it has to work with is what InputMethodKit delivers to the active input
+/// method: key downs and modifier changes. There are no key ups. So:
+/// - a toggle is a chord's key down;
+/// - a hold on a lone modifier key starts once the key has stayed down, alone,
+///   for `holdDelay`, and ends when that key comes up;
+/// - a hold on a chord starts at its key down and ends when one of its modifiers
+///   comes up, which is the only release of it that can be seen.
+///
+/// Any other key pressed while a modifier is held means the modifier was for that
+/// key (⌥←, ⌥⌫, a chord), not for talking. Before the hold has started that just
+/// cancels it. After, it ends the dictation at once, and in both cases the key is
+/// left alone to do what it always does.
+struct VoiceShortcutMachine {
+    enum Action: Equatable {
+        /// Start listening; stop when the hold ends.
+        case startHold
+        /// The hold's key came up: finish normally.
+        case endHold
+        /// Another key was pressed during the hold: stop now, that key comes first.
+        case interruptHold
+        /// The toggle shortcut: start, or stop if already listening.
+        case toggle
+    }
+
+    struct KeyResult: Equatable {
+        var actions: [Action] = []
+        /// The key was a voice shortcut and must not reach the composition or the
+        /// host.
+        var consumed = false
+    }
+
+    /// How long a lone modifier key must stay down before it counts as a hold.
+    /// Long enough that Option pressed on the way to ⌥← never switches the
+    /// microphone on (the key of such a combination lands well inside it), short
+    /// enough to be over before a person has drawn breath to speak.
+    static let defaultHoldDelay: TimeInterval = 0.18
+
+    var toggle: VoiceShortcut?
+    var hold: VoiceShortcut?
+    var holdDelay: TimeInterval = defaultHoldDelay
+
+    private enum State: Equatable {
+        case idle
+        /// The hold's modifier key is down; waiting out `holdDelay`.
+        case pending(since: TimeInterval)
+        /// Listening on a held modifier key.
+        case holdingModifier
+        /// Listening on a held chord.
+        case holdingChord
+        /// The modifier key is down but was used for something else. Nothing more
+        /// happens until it comes up.
+        case spent
+    }
+
+    private var state: State = .idle
+    /// Whether the hold's modifier key is down, tracked for keyboards whose events
+    /// carry no left/right bits.
+    private var modifierKeyDown = false
+
+    init(toggle: VoiceShortcut? = nil, hold: VoiceShortcut? = nil) {
+        self.toggle = toggle
+        self.hold = hold
+    }
+
+    /// Listening because of a hold right now.
+    var isHolding: Bool { state == .holdingModifier || state == .holdingChord }
+
+    /// When `tick` next needs calling, as an interval from `now`; nil when nothing
+    /// is waiting on the clock.
+    func tickInterval(at now: TimeInterval) -> TimeInterval? {
+        switch state {
+        case .pending(let since): max(0.005, since + holdDelay - now)
+        // A release can go unseen (focus moved mid-hold), so a hold is also polled.
+        case .holdingModifier, .holdingChord: 0.1
+        case .idle, .spent: nil
+        }
+    }
+
+    // MARK: Events
+
+    /// A key down. `flags` is the event's raw modifier flags.
+    mutating func keyDown(keyCode: UInt16, flags: UInt, isRepeat: Bool) -> KeyResult {
+        let modifiers = VoiceShortcut.Modifiers(cocoaFlags: flags)
+        var result = KeyResult()
+
+        func matches(_ shortcut: VoiceShortcut?) -> Bool {
+            guard case .chord(let code, let required)? = shortcut?.trigger else { return false }
+            return code == keyCode && required == modifiers
+        }
+
+        switch state {
+        case .pending:
+            // The modifier was on its way to this key. No dictation ever started.
+            state = .spent
+        case .holdingModifier:
+            state = .spent
+            result.actions.append(.interruptHold)
+        case .holdingChord:
+            if matches(hold) {
+                // The chord's own key repeating, or pressed again with the
+                // modifiers still down.
+                result.consumed = true
+                return result
+            }
+            state = .idle
+            result.actions.append(.interruptHold)
+        case .idle, .spent:
+            break
+        }
+
+        if matches(toggle) {
+            result.consumed = true
+            if !isRepeat { result.actions.append(.toggle) }
+        } else if matches(hold), state == .idle {
+            result.consumed = true
+            if !isRepeat {
+                state = .holdingChord
+                result.actions.append(.startHold)
+            }
+        }
+        return result
+    }
+
+    /// A modifier key went down or up. `keyCode` is that key; `flags` is the raw
+    /// modifier state after the change.
+    mutating func flagsChanged(keyCode: UInt16, flags: UInt, at now: TimeInterval) -> [Action] {
+        let modifiers = VoiceShortcut.Modifiers(cocoaFlags: flags)
+
+        switch hold?.trigger {
+        case .modifier(let key)?:
+            var wasDown = modifierKeyDown
+            if keyCode == key.keyCode {
+                modifierKeyDown = Self.isDown(key, flags: flags, wasDown: wasDown)
+                if modifierKeyDown, wasDown {
+                    // Down, and it was thought to be down already: its release was
+                    // never delivered. This is a new press.
+                    wasDown = false
+                    state = .idle
+                }
+            } else if flags & key.cocoaFlag == 0 {
+                modifierKeyDown = false
+            }
+
+            if modifierKeyDown, !wasDown {
+                // Only a press on its own arms a hold. With another modifier
+                // already down it is the start of a chord.
+                state = (state == .idle && modifiers == key.modifier) ? .pending(since: now) : .spent
+                return []
+            }
+            if !modifierKeyDown, wasDown {
+                let ended = state == .holdingModifier
+                state = .idle
+                return ended ? [.endHold] : []
+            }
+            if case .pending = state, modifiers != key.modifier {
+                // A second modifier joined before the hold began: a chord.
+                state = .spent
+            }
+            return []
+
+        case .chord(_, let required)?:
+            if state == .holdingChord, !modifiers.isSuperset(of: required) {
+                state = .idle
+                return [.endHold]
+            }
+            return []
+
+        case nil:
+            return []
+        }
+    }
+
+    /// The clock moved. `flags` is the modifier state right now and `mouseDown`
+    /// whether a mouse button is pressed, both read from the system rather than
+    /// from events, which is what catches a release that was never delivered.
+    mutating func tick(at now: TimeInterval, flags: UInt, mouseDown: Bool) -> [Action] {
+        let modifiers = VoiceShortcut.Modifiers(cocoaFlags: flags)
+        switch (state, hold?.trigger) {
+        case (.pending(let since), .modifier(let key)?):
+            guard flags & key.cocoaFlag != 0 else {
+                state = .idle
+                modifierKeyDown = false
+                return []
+            }
+            guard now - since >= holdDelay - 0.001 else { return [] }
+            // A click with the modifier down (⌥-click, ⌥-drag) is not a hold.
+            guard !mouseDown, modifiers == key.modifier else {
+                state = .spent
+                return []
+            }
+            state = .holdingModifier
+            return [.startHold]
+
+        case (.holdingModifier, .modifier(let key)?):
+            guard flags & key.cocoaFlag == 0 else { return [] }
+            state = .idle
+            modifierKeyDown = false
+            return [.endHold]
+
+        case (.holdingChord, .chord(_, let required)?):
+            guard !modifiers.isSuperset(of: required) else { return [] }
+            state = .idle
+            return [.endHold]
+
+        default:
+            return []
+        }
+    }
+
+    /// The text field went away, or the shortcuts changed. Whatever was held is
+    /// forgotten; the caller ends any dictation itself.
+    mutating func reset() {
+        state = .idle
+        modifierKeyDown = false
+    }
+
+    /// Whether `key` is down after a modifier change on it. The device bits answer
+    /// directly when the event has them. Without them, the shared flag being clear
+    /// means up; set, the key has toggled, since the event was about this key.
+    private static func isDown(_ key: VoiceShortcut.ModifierKey, flags: UInt, wasDown: Bool) -> Bool {
+        guard flags & key.cocoaFlag != 0 else { return false }
+        let deviceBits: UInt = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x2000
+        if flags & deviceBits != 0, let bit = key.deviceFlag {
+            return flags & bit != 0
+        }
+        return !wasDown
+    }
+}
