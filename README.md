@@ -29,7 +29,8 @@ open Obadh.xcodeproj
 `Frameworks/ObadhBridge.xcframework`, vendors its header from the resolved crate,
 builds sherpa-onnx from source into `Frameworks/SherpaOnnxC.xcframework` for voice
 typing (a few minutes the first time), downloads the speech model (28.6 MB, not
-kept in git) and checks it against its committed manifest, and runs `xcodegen generate`. For signing, copy
+kept in git) from [obadh-speech](https://github.com/unmukto-org/obadh-speech) and
+checks it against its committed manifest, and runs `xcodegen generate`. For signing, copy
 `Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig` and set
 `DEVELOPMENT_TEAM`.
 

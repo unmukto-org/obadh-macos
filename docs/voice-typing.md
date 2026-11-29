@@ -2,8 +2,9 @@
 
 Offline Bangla dictation in the input method, from 1.2. Speech is recognized on
 the Mac; audio and text never leave it. The recognizer and the model are the ones
-obadh-ios ships (see its `docs/voice-typing.md` for how the model was chosen and
-measured). What is different on macOS is everything around them: an input method
+obadh-ios ships. The model has its own repository,
+https://github.com/unmukto-org/obadh-speech, with the code that builds, verifies
+and evaluates it; its `docs/clients.md` is the contract a client keeps. What is different on macOS is everything around them: an input method
 can use the microphone itself, so there is no trip to an app, and the text goes
 into the field while the user speaks.
 
@@ -333,14 +334,14 @@ answered four seconds after a stop, what is on screen is committed.
 | | |
 | --- | --- |
 | Model | `alphacep/vosk-model-small-streaming-bn` 0.60, Zipformer2 streaming transducer, int8 encoder and joiner, float decoder. Apache-2.0. |
-| Files | `Resources/ObadhModels/voice/bn-streaming/`, 28.6 MB, the same bytes obadh-ios downloads. Only `manifest.json`, `LICENSE.txt` and `NOTICE.txt` are in git. |
+| Files | `Resources/ObadhModels/voice/bn-streaming/`, 28.6 MB, from obadh-speech's release `bn-streaming-int8-1`, the same bytes obadh-ios downloads. Only `manifest.json`, `LICENSE.txt` and `NOTICE.txt` are in git. |
 | Runtime | sherpa-onnx 1.13.8 with ONNX Runtime 1.28.2, CPU, 2 threads |
 | Decoding | Greedy search, as on iOS. Beam search rewrites words already shown; no macOS measurement gave a reason to differ. |
 
 The model ships inside the input method, so users download nothing and the
 installer's signature covers it. The model files are not in git:
-`scripts/fetch-voice-model.sh` takes them from the release obadh-ios uses
-(`voice-model-bn-streaming-int8-1`) and moves a file into place only after its size
+`scripts/fetch-voice-model.sh` takes them from the public release
+`bn-streaming-int8-1` of https://github.com/unmukto-org/obadh-speech and moves a file into place only after its size
 and SHA-256 match `manifest.json`.
 `scripts/verify-voice-model.sh` checks every file's size and SHA-256 against
 `manifest.json` on each build (a build phase), `scripts/package.sh` checks the

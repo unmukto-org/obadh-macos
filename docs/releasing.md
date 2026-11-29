@@ -91,8 +91,9 @@ An empty history with no error means it works.
    repository. `./scripts/bootstrap.sh` builds it (or
    `./scripts/build-sherpa-onnx.sh` alone); a checkout that has never run it cannot
    build. Nor are the speech model's files: `./scripts/fetch-voice-model.sh`
-   (run by bootstrap) downloads them from the pinned release and refuses any file
-   whose SHA-256 differs from `manifest.json`.
+   (run by bootstrap) downloads them from the pinned release of
+   https://github.com/unmukto-org/obadh-speech and refuses any file whose SHA-256
+   differs from `manifest.json`.
 4. Try it on this Mac: open `dist/Obadh.dmg`, double-click Install Obadh, go
    through setup, and type something. For a release that touches voice typing, go
    through [the checks on an installed build](voice-typing.md#checks-on-an-installed-build).
