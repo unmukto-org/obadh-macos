@@ -209,6 +209,88 @@ struct VoicePipelineFileTests {
         }
     }
 
+    // MARK: Speech the recognizer writes nothing for
+
+    /// A recognizer that says what the test scripts for the audio it has had.
+    private final class ScriptedRecognizer: VoiceStreamingRecognizing, @unchecked Sendable {
+        private var samples = 0
+        private let script: @Sendable (_ seconds: Double) -> String
+        init(_ script: @escaping @Sendable (Double) -> String) { self.script = script }
+        var text: String { script(Double(samples) / 16_000) }
+        var isEndpoint: Bool { false }
+        func accept(_ samples: UnsafeBufferPointer<Float>) { self.samples += samples.count }
+        func reset() {}
+        func finishPhrase() -> String { text }
+    }
+
+    private final class Reports: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [VoiceRecognitionPipeline.UnrecognizedSpeech] = []
+        var all: [VoiceRecognitionPipeline.UnrecognizedSpeech] { lock.withLock { stored } }
+        func add(_ report: VoiceRecognitionPipeline.UnrecognizedSpeech) { lock.withLock { stored.append(report) } }
+    }
+
+    /// One dictation of `seconds` of a 200 Hz tone at `amplitude`, which the voice
+    /// detector takes for voice when it is loud, through a pipeline whose
+    /// recognizer follows `script`.
+    private func unrecognized(seconds: Double, amplitude: Float,
+                              script: @escaping @Sendable (Double) -> String) async -> [VoiceRecognitionPipeline.UnrecognizedSpeech] {
+        let pipeline = VoiceRecognitionPipeline(makeRecognizer: { _ in ScriptedRecognizer(script) })
+        let reports = Reports()
+        pipeline.onUnrecognizedSpeech = { _, report in reports.add(report) }
+        let unused = URL(fileURLWithPath: "/unused")
+        let tone = (0..<Int(seconds * 16_000)).map { amplitude * sin(2 * Float.pi * 200 * Float($0) / 16_000) }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            pipeline.onFinished = { _ in continuation.resume() }
+            pipeline.begin(dictationID: "test")
+            pipeline.load(streaming: .init(paths: .init(encoder: unused, decoder: unused, joiner: unused,
+                                                        tokens: unused, modelType: "fake")))
+            pipeline.append(tone)
+            pipeline.finish(postRoll: false)
+        }
+        pipeline.cancel()
+        pipeline.unload()
+        return reports.all
+    }
+
+    /// Speech-level audio for seconds and not a character: the pipeline says so,
+    /// once, with numbers that describe the audio and none of the audio.
+    @Test func speechThatProducesNoTextIsReportedOnce() async {
+        let reports = await unrecognized(seconds: 10, amplitude: 0.15) { _ in "" }
+        #expect(reports.count == 1)
+        let report = reports.first
+        #expect(abs((report?.speechSeconds ?? 0) - 4) < 0.2)
+        #expect(report?.characters == 0)
+        #expect(abs((report?.peak ?? 0) - 0.15) < 0.01)
+        #expect(abs((report?.rms ?? 0) - 0.106) < 0.01)
+        // And what reached the recognizer, to tell deaf from unfed.
+        #expect((report?.samplesFed ?? 0) >= 64_000)
+        #expect(abs((report?.fedRMS ?? 0) - 0.106) < 0.01)
+        #expect(report?.isStopping == false)
+        #expect(report?.stream.isFinished == false)
+        // 200 Hz crosses zero 400 times a second.
+        #expect(abs((report?.zeroCrossingRate ?? 0) - 0.025) < 0.005)
+    }
+
+    @Test func quietAndRecognizedSpeechAreNotReported() async {
+        // A quiet room for ten seconds.
+        let quiet = await unrecognized(seconds: 10, amplitude: 0.001) { _ in "" }
+        #expect(quiet.isEmpty)
+        // Speech the recognizer keeps up with: a new word every second.
+        let words = await unrecognized(seconds: 10, amplitude: 0.15) { seconds in
+            Array(repeating: "কথা", count: Int(seconds)).joined(separator: " ")
+        }
+        #expect(words.isEmpty)
+    }
+
+    /// The same when the text stops partway: one word, then speech and nothing.
+    @Test func aRecognizerThatStopsWritingMidDictationIsReported() async {
+        let reports = await unrecognized(seconds: 8, amplitude: 0.15) { seconds in seconds >= 1 ? "আমি" : "" }
+        #expect(reports.count == 1)
+        #expect(reports.first?.characters == "আমি".count)
+        #expect((reports.first?.sinceTextSeconds ?? 0) >= 4)
+    }
+
     @Test func readsOnlyTheWAVFormatTheRecognizerTakes() throws {
         func wav(rate: UInt32, channels: UInt16, bits: UInt16, samples: [Int16]) -> Data {
             var data = Data("RIFF".utf8)
