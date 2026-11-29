@@ -27,6 +27,8 @@ struct SettingsView: View {
     @AppStorage(UpdateDefaults.availableVersionKey)
     private var availableUpdate: String?
 
+    @StateObject private var voice = VoiceSettingsModel()
+
     private let learnedWords = LearnedWordStore()
     /// Shown next to Reset so the button is not blind. Autocorrect learns words
     /// silently, and this row is the only place that state is visible or undoable.
@@ -76,6 +78,8 @@ struct SettingsView: View {
                 Text("Press the left arrow before space, or backspace right after it, to keep your own spelling. Obadh learns that word and stops correcting it.")
             }
 
+            VoiceSettingsSection(model: voice)
+
             Section {
                 // Sparkle's wording, which is what most Mac apps outside the App
                 // Store say for this.
@@ -111,6 +115,12 @@ struct SettingsView: View {
         .onAppear(perform: refreshLearnedWordCount)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             refreshLearnedWordCount()
+            // System Settings may have changed a shortcut or the microphone
+            // permission while this window was behind it.
+            voice.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+            voice.stopRecording()
         }
     }
 
