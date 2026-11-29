@@ -119,6 +119,9 @@ final class FakeRecognizer: VoiceRecognizing, @unchecked Sendable {
     private(set) var samples = 0
     /// What a finish will report as the final text. Nil: do not answer.
     var finalText: String?
+    /// True: a finish is answered only when the test calls `answer`, the way the
+    /// pipeline answers a moment later from its own queue.
+    var answersLater = false
 
     func anchorMark(id: Int) { anchors.append(id) }
     func load(streaming: VoiceRecognitionPipeline.StreamingConfiguration) { loaded = true }
@@ -131,7 +134,13 @@ final class FakeRecognizer: VoiceRecognizing, @unchecked Sendable {
         finishes.append(postRoll)
         // Like the pipeline: with post-roll it waits for more audio, and answers
         // once told there will be none.
-        guard !postRoll, let finalText, let dictationID else { return }
+        guard !postRoll, !answersLater else { return }
+        answer()
+    }
+
+    /// The final text, and word that the dictation is over.
+    func answer() {
+        guard !cancelled, let finalText, let dictationID else { return }
         onTranscript?(dictationID, VoiceTranscript(text: finalText, stableLength: finalText.count, isFinal: true))
         onFinished?(dictationID)
     }

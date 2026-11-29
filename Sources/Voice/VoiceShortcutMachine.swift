@@ -127,6 +127,16 @@ struct VoiceShortcutMachine {
         }
     }
 
+    /// Whether this key down is one of the voice shortcuts' chords, whatever the
+    /// machine would do with it right now. For telling a bounced key from a press.
+    func isShortcutChord(keyCode: UInt16, flags: UInt) -> Bool {
+        let modifiers = VoiceShortcut.Modifiers(cocoaFlags: flags)
+        return [toggle, hold].contains { shortcut in
+            guard case .chord(let code, let required)? = shortcut?.trigger else { return false }
+            return code == keyCode && required == modifiers
+        }
+    }
+
     // MARK: Events
 
     /// A key down. `flags` is the event's raw modifier flags.

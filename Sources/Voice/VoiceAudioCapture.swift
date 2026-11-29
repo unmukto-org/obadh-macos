@@ -33,7 +33,7 @@ protocol VoiceAudioCapturing: AnyObject {
 /// written to disk or sent anywhere.
 ///
 /// Starting and stopping the hardware can take a while (a Bluetooth microphone
-/// takes a second or more to come up), so both happen on this object's own queue,
+/// takes a second or more to come up), so both happen on a queue of their own,
 /// never on the main thread: the input method answers every keystroke there, and
 /// an app being typed into waits on that answer.
 final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
@@ -49,8 +49,11 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
     var onFailure: (@Sendable (Error) -> Void)?
 
     private let log = Logger(subsystem: "org.unmukto.obadh", category: "voice")
-    /// Everything that touches the engine runs here, in order.
-    private let queue = DispatchQueue(label: "org.unmukto.obadh.voice.capture", qos: .userInitiated)
+    /// Everything that touches an engine runs here, in order. One queue for every
+    /// capture: each dictation has its own engine, and the next one's must not be
+    /// opening the hardware while the last one's is still closing it.
+    private static let queue = DispatchQueue(label: "org.unmukto.obadh.voice.capture", qos: .userInitiated)
+    private var queue: DispatchQueue { Self.queue }
     private let engine = AVAudioEngine()
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
@@ -59,6 +62,8 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
     private struct State {
         var hasDelivered = false
         var wantsRunning = false
+        /// Buffers the converter refused or returned empty since the last start.
+        var dropped = 0
     }
     private let lock = OSAllocatedUnfairLock(initialState: State())
     private var configurationObserver: NSObjectProtocol?
@@ -109,6 +114,10 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
         queue.async { [self] in
             engine.inputNode.removeTap(onBus: 0)
             if engine.isRunning { engine.stop() }
+            let dropped = lock.withLock { $0.dropped }
+            if dropped > 0 {
+                log.notice("voice: capture dropped \(dropped, privacy: .public) buffers it could not convert")
+            }
         }
     }
 
@@ -150,7 +159,10 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
         }
         engine.prepare()
         try engine.start()
-        lock.withLock { $0.hasDelivered = false }
+        lock.withLock {
+            $0.hasDelivered = false
+            $0.dropped = 0
+        }
         log.notice("voice: capture started at \(hardware.sampleRate, privacy: .public) Hz")
     }
 
@@ -172,8 +184,19 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
             status.pointee = .haveData
             return buffer
         }
-        guard error == nil, let channel = output.floatChannelData?[0], output.frameLength > 0 else { return }
-        lock.withLock { $0.hasDelivered = true }
+        guard error == nil, let channel = output.floatChannelData?[0], output.frameLength > 0 else {
+            lock.withLock { $0.dropped += 1 }
+            return
+        }
+        let isFirst = lock.withLock { state in
+            defer { state.hasDelivered = true }
+            return !state.hasDelivered
+        }
+        if isFirst {
+            // What the hardware really delivers, which is not always what the
+            // input node said before it started.
+            log.notice("voice: first buffer \(buffer.frameLength, privacy: .public) frames at \(buffer.format.sampleRate, privacy: .public) Hz, \(buffer.format.channelCount, privacy: .public) ch, to \(output.frameLength, privacy: .public) samples")
+        }
         let samples = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))
         if let onLevel { onLevel(Self.level(of: samples)) }
         onSamples?(samples)

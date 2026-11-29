@@ -71,9 +71,12 @@ final class VoiceHarness: @unchecked Sendable {
         coordinator.handle(keyEvent(characters, keyCode: keyCode, flags: flags, isRepeat: isRepeat), client: client, host: host)
     }
 
+    /// A press of the toggle, a moment after whatever came before: two presses at
+    /// the same instant are a bouncing key, which is swallowed.
     @discardableResult
     func pressToggle() -> VoiceTypingCoordinator.HandleResult {
-        key("v", Key.v, flags: Flag.leftControl | Flag.leftOption)
+        clock += 0.2
+        return key("v", Key.v, flags: Flag.leftControl | Flag.leftOption)
     }
 
     /// A modifier key goes down or up; the system-wide state follows.
@@ -495,6 +498,7 @@ struct VoiceTypingCoordinatorTests {
 
     /// ⌃⌥V down with both modifiers, as the events arrive.
     private func pressChord(_ harness: VoiceHarness) {
+        harness.clock += 0.2
         harness.modifier(Key.leftControl, Flag.leftControl)
         harness.modifier(Key.leftOption, chord)
         #expect(harness.key("v", Key.v, flags: chord) == .consumed)
@@ -826,29 +830,145 @@ struct VoiceTypingCoordinatorTests {
         #expect(!harness.coordinator.isDictating)
     }
 
-    /// Pressed again in the half second a stop takes: the old dictation is settled
-    /// as it stands and a new one starts, so the press is never a dead key.
-    @Test func aNewPressWhileFinishingSettlesTheOldDictationAndStartsANewOne() async {
-        let toggled = VoiceHarness()
-        toggled.pressToggle()
-        await toggled.say("আমি", stable: "")
-        toggled.pressToggle()
-        #expect(toggled.recognizer.finishes == [true])
-        toggled.pressToggle()
-        #expect(toggled.client.committed == "আমি")
-        #expect(toggled.recognizers.count == 2)
-        #expect(toggled.coordinator.isDictating)
-        await toggled.say("ভাত", stable: "ভাত")
-        #expect(toggled.client.committed == "আমি ভাত")
+    /// Pressed again in the half second a stop takes. The press acts at once: the
+    /// new dictation has the microphone on this very event. The old one is
+    /// hurried, not cut: its microphone closes, its recognizer reads out its last
+    /// words, and they are written before anything the new one hears.
+    @Test func aNewPressWhileFinishingTakesOverAtOnceAndTheOldDictationKeepsItsLastWords() async {
+        let harness = VoiceHarness()
+        harness.pressToggle()
+        await harness.say("আমি", stable: "")
+        harness.pressToggle()
+        let old = harness.recognizer, oldCapture = harness.capture
+        #expect(old.finishes == [true])
+        #expect(oldCapture.isRunning, "the post-roll is recording")
 
-        let held = VoiceHarness()
-        held.holdRightOption()
-        await held.say("আমি", stable: "")
-        held.releaseRightOption()
-        held.holdRightOption()
-        #expect(held.client.committed == "আমি")
-        #expect(held.recognizers.count == 2)
-        #expect(held.coordinator.mode == .hold)
+        // The recognizer still has the last word to report.
+        old.finalText = "আমি ভাত"
+        old.answersLater = true
+        harness.pressToggle()
+        #expect(old.finishes == [true, false], "told to end at the audio it has")
+        #expect(!oldCapture.isRunning, "the old microphone is closed")
+        #expect(harness.recognizers.count == 2, "the new dictation started on the press")
+        #expect(harness.capture.isRunning)
+        #expect(harness.coordinator.mode == .toggle)
+        #expect(harness.indicator.current == .starting)
+        #expect(!old.cancelled, "the old one is still writing")
+
+        // The new one hears something first. It is held: the old text goes first.
+        await harness.say("খাই", stable: "খাই")
+        #expect(harness.client.committed == "")
+        #expect(harness.client.marked == "আমি")
+
+        old.answer()
+        await drainMainQueue()
+        #expect(old.unloaded)
+        #expect(harness.client.committed == "আমি ভাত খাই", "the old words, then the new, spaced")
+        #expect(harness.coordinator.isDictating)
+        await harness.say("খাই না", stable: "খাই না")
+        #expect(harness.client.committed == "আমি ভাত খাই না")
+    }
+
+    /// The same for a hold, which is let go and ends like any other.
+    @Test func aNewHoldWhileFinishingTakesOverTheSameWay() async {
+        let harness = VoiceHarness()
+        harness.holdRightOption()
+        await harness.say("আমি", stable: "")
+        harness.releaseRightOption()
+        let old = harness.recognizer
+        old.finalText = "আমি"
+        old.answersLater = true
+        harness.holdRightOption()
+        #expect(harness.recognizers.count == 2)
+        #expect(harness.coordinator.mode == .hold)
+        harness.releaseRightOption()
+        #expect(harness.recognizer.finishes == [true])
+        old.answer()
+        await drainMainQueue()
+        #expect(harness.client.committed == "আমি")
+        #expect(harness.coordinator.isDictating, "the new one finishes in its own time")
+    }
+
+    /// The old dictation's time to write is bounded. A recognizer that does not
+    /// answer is not waited on: it ends with what it has shown.
+    @Test func aDictationThatHandedOverDoesNotHoldTheTextForLong() async {
+        let harness = VoiceHarness()
+        harness.pressToggle()
+        await harness.say("আমি ভাত", stable: "আমি")
+        harness.pressToggle()
+        harness.pressToggle()
+        await harness.say("খাই", stable: "খাই")
+        harness.advance(VoiceTypingCoordinator.handOverDeadline - 0.05)
+        #expect(harness.client.committed == "আমি")
+        harness.advance(0.1)
+        #expect(harness.client.committed == "আমি ভাত খাই")
+        #expect(harness.recognizers[0].cancelled)
+        #expect(harness.coordinator.isDictating)
+        // The old recognizer answering now changes nothing.
+        harness.recognizers[0].finalText = "অন্য"
+        harness.recognizers[0].finish(postRoll: false)
+        await drainMainQueue()
+        #expect(harness.client.committed == "আমি ভাত খাই")
+    }
+
+    /// However fast the presses come, there are never more than two dictations:
+    /// the one with the microphone and the one before it writing its last words.
+    @Test func rapidPressesNeverStackMoreThanTwoDictations() async {
+        let harness = VoiceHarness()
+        for _ in 0..<12 {
+            harness.pressToggle()   // start, or take over
+            harness.recognizer.answersLater = true
+            harness.pressToggle()   // stop
+            let alive = harness.recognizers.filter { !$0.cancelled }.count
+            #expect(alive <= 2)
+        }
+        harness.pressToggle()
+        #expect(harness.recognizers.filter { !$0.cancelled }.count <= 2)
+        #expect(harness.captures.filter { $0.isRunning }.count == 1)
+        // A key ends everything, in order.
+        await harness.say("শেষ", stable: "")
+        #expect(harness.key("k", 40) == .notHandled)
+        #expect(harness.recognizers.allSatisfy { $0.cancelled })
+        #expect(harness.captures.allSatisfy { !$0.isRunning })
+        #expect(harness.client.committed == "শেষ")
+        #expect(!harness.coordinator.isDictating)
+    }
+
+    /// A key typed while only the old dictation is left writing: its words go in
+    /// first.
+    @Test func aKeyAfterAHandOverPutsTheOldWordsInFirst() async {
+        let harness = VoiceHarness()
+        harness.pressToggle()
+        await harness.say("আমি", stable: "")
+        harness.pressToggle()
+        harness.recognizer.answersLater = true
+        harness.pressToggle()
+        #expect(harness.key("\u{1b}", 53) == .consumed)   // Escape ends the new one
+        #expect(harness.client.committed == "আমি")
+        #expect(!harness.coordinator.isDictating)
+        #expect(harness.recognizers.allSatisfy { $0.cancelled })
+    }
+
+    /// A key whose contacts bounce sends a second key down within milliseconds.
+    /// It is not a second press: the dictation it started keeps listening.
+    @Test func aBouncedKeyIsNotASecondPress() async {
+        let harness = VoiceHarness()
+        harness.pressToggle()
+        harness.clock += 0.02
+        #expect(harness.key("v", Key.v, flags: Flag.leftControl | Flag.leftOption) == .consumed)
+        #expect(harness.coordinator.isDictating)
+        #expect(harness.recognizer.finishes.isEmpty, "the bounce stopped nothing")
+        #expect(harness.client.calls.isEmpty, "and typed nothing")
+
+        // A real second press, as fast as a hand can make one, still counts.
+        harness.clock += VoiceTypingCoordinator.bounceInterval + 0.03
+        #expect(harness.key("v", Key.v, flags: Flag.leftControl | Flag.leftOption) == .consumed)
+        #expect(harness.recognizer.finishes == [true])
+
+        // And the bounce of a stopping press does not start a new dictation.
+        harness.clock += 0.01
+        #expect(harness.key("v", Key.v, flags: Flag.leftControl | Flag.leftOption) == .consumed)
+        #expect(harness.recognizers.count == 1)
     }
 
     // MARK: Focus
