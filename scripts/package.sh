@@ -40,6 +40,8 @@ UPDATER="$INPUT_METHOD/Contents/Helpers/ObadhUpdater.app"
 PKG="$DIST/Obadh.pkg"
 DMG="$DIST/Obadh.dmg"
 ENTITLEMENTS="$ROOT/Config/Obadh.entitlements"
+# The input method's own: the above plus audio input, for voice typing.
+INPUT_METHOD_ENTITLEMENTS="$ROOT/Config/ObadhInputMethod.entitlements"
 LOCAL=0
 [ "${1:-}" = "--local" ] && LOCAL=1
 
@@ -77,6 +79,30 @@ check_network_boundary() {
   [ "$found" != "0" ] || fail "the network symbol check found nothing in Obadh Updater, so it is not working"
   echo "    network: only Obadh Updater links it"
 }
+
+# Voice typing. Only the input method may use the microphone: it must carry the
+# audio-input entitlement and say why in its Info.plist, or macOS refuses the
+# microphone without asking; the installer and the updater must not carry it. And
+# the speech model it ships must be the one the manifest describes.
+has_microphone_entitlement() {
+  codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q "com.apple.security.device.audio-input"
+}
+check_voice_typing() {
+  /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$INPUT_METHOD/Contents/Info.plist" >/dev/null 2>&1 \
+    || fail "the input method has no NSMicrophoneUsageDescription"
+  has_microphone_entitlement "$INPUT_METHOD" || fail "the input method is signed without the audio-input entitlement"
+  for bundle in "$APP" "$UPDATER"; do
+    has_microphone_entitlement "$bundle" && fail "$(basename "$bundle") carries the audio-input entitlement; only the input method may"
+  done
+  local model="$INPUT_METHOD/Contents/Resources/ObadhModels/voice/bn-streaming"
+  for file in encoder.int8.onnx decoder.onnx joiner.int8.onnx tokens.txt manifest.json LICENSE.txt NOTICE.txt; do
+    cmp -s "$model/$file" "$ROOT/Resources/ObadhModels/voice/bn-streaming/$file" \
+      || fail "the speech model in the built input method is missing or differs: $file"
+  done
+  echo "    voice typing: microphone entitlement on the input method only, speech model intact"
+}
+
+"$ROOT/scripts/verify-voice-model.sh" >/dev/null || fail "the speech model does not match its manifest"
 
 rm -rf "$DIST"; mkdir -p "$DIST"
 
@@ -166,7 +192,7 @@ else
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$UPDATER"
   codesign --force --options runtime --timestamp \
-    --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$INPUT_METHOD"
+    --entitlements "$INPUT_METHOD_ENTITLEMENTS" --sign "$IDENTITY" "$INPUT_METHOD"
   ditto -c -k --keepParent "$INPUT_METHOD" "$DIST/Obadh-input-method.zip"
   notarize "$DIST/Obadh-input-method.zip"
   rm -f "$DIST/Obadh-input-method.zip"
@@ -187,6 +213,7 @@ else
 fi
 
 echo "==> verifying signatures…"
+check_voice_typing
 codesign --verify --strict --deep --verbose=1 "$APP"
 codesign --verify --strict --deep --verbose=1 "$INPUT_METHOD"
 codesign --verify --strict --verbose=1 "$UPDATER"
