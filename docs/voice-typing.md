@@ -416,7 +416,8 @@ login session, holds no model between dictations.
 ## Shared copies
 
 `Sources/Voice/Shared/` is copied from obadh-ios, the way `Sources/Engine/` is.
-Change them there first.
+Change them there first. obadh-ios lists the same files in its
+`docs/voice-typing.md`, under "Shared with obadh-macos".
 
 | File | From obadh-ios | Changes |
 | --- | --- | --- |
@@ -425,9 +426,16 @@ Change them there first.
 | `VoicePunctuation.swift` | `Shared/Sources/Voice/` | none |
 | `VoicePhraseArbiter.swift` | `Shared/Sources/Voice/` | none |
 | `VoiceDraftReconciler.swift` | `Shared/Sources/Voice/` | `VoiceDraftWriter` removed (it edits an iOS document proxy) |
-| `SherpaRecognizers.swift` | `ObadhApp/Sources/Voice/` | counts the calls made on its stream (`activity`). Not yet in obadh-ios |
-| `VoiceRecognitionPipeline.swift` | `ObadhApp/Sources/Voice/` | the unrecognized-speech report, and at most two recognizers loaded at once. Not yet in obadh-ios |
-| `VoiceSessionTypes.swift` | parts of `VoiceSessionProtocol.swift` and `VoiceSessionDependencies.swift` | only the types the files above need, plus `VoiceStreamActivity` |
+| `SherpaRecognizers.swift` | `ObadhApp/Sources/Voice/` | none |
+| `VoiceRecognitionPipeline.swift` | `ObadhApp/Sources/Voice/` | none |
+| `VoiceSessionTypes.swift` | parts of `VoiceSessionProtocol.swift` and `VoiceSessionDependencies.swift` | only the types the files above need |
+
+The stream's `activity` counts, the unrecognized-speech report and the limit of
+two loaded recognizers were written here first (39db417). obadh-ios has them
+from its branch `fix/voice-shared-sync`; until that is merged its main has the
+older pipeline. The hand-over has its own form there: the keyboard names the
+dictation it was still waiting for, and the app writes that one's words before
+the new one's.
 
 `VoiceAudioCapture.swift` is adapted from the iOS file of the same name: the same
 tap, converter and device-change handling, without the audio session and the
