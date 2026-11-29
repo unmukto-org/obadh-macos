@@ -14,6 +14,9 @@ final class VoiceHarness: @unchecked Sendable {
     private(set) var recognizers: [FakeRecognizer] = []
     var clock: TimeInterval = 100
     var flags: UInt = 0
+    /// The system answers "no modifiers" whatever is down, as it does for an
+    /// input method on a real Mac; only the key events carry them.
+    var systemReportsNoModifiers = false
     var mouseDown = false
     var secure = false
     var modelPresent = true
@@ -52,7 +55,7 @@ final class VoiceHarness: @unchecked Sendable {
                                                          tokens: unused, modelType: "fake")) : nil
             },
             isSecureInput: { harness.secure },
-            modifierFlags: { harness.flags },
+            modifierFlags: { harness.systemReportsNoModifiers ? 0 : harness.flags },
             isMouseDown: { harness.mouseDown },
             now: { harness.clock },
             indicator: indicator,
@@ -582,6 +585,42 @@ struct VoiceTypingCoordinatorTests {
         #expect(harness.coordinator.mode == .hold)
         harness.flags = 0
         harness.advance(0.1)
+        #expect(harness.recognizer.finishes == [true])
+    }
+
+    /// On a real Mac the input method is told of no modifiers when it asks: the
+    /// hold is decided from the key events it was given.
+    @Test func aHoldWorksWhenTheSystemReportsNoModifiers() async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        harness.systemReportsNoModifiers = true
+        pressChord(harness)
+        await harness.startAudio()
+        harness.advance(VoiceShortcutMachine.defaultTapWindow + 0.01)
+        #expect(harness.coordinator.mode == .hold)
+        harness.advance(1)
+        #expect(harness.coordinator.isDictating, "still held: no release event came")
+        harness.modifier(Key.leftOption, Flag.leftControl)
+        #expect(harness.recognizer.finishes == [true])
+    }
+
+    @Test func aTapIsStillATapWhenTheSystemReportsNoModifiers() async {
+        let harness = VoiceHarness(enabled: nil, hold: nil)
+        harness.systemReportsNoModifiers = true
+        pressChord(harness)
+        harness.modifier(Key.leftOption, Flag.leftControl)
+        harness.modifier(Key.leftControl, 0)
+        harness.advance(VoiceShortcutMachine.defaultTapWindow + 0.5)
+        #expect(harness.coordinator.isDictating)
+        #expect(harness.coordinator.mode != .hold)
+        #expect(harness.recognizer.finishes.isEmpty)
+    }
+
+    @Test func aHeldModifierKeyWorksWhenTheSystemReportsNoModifiers() async {
+        let harness = VoiceHarness()
+        harness.systemReportsNoModifiers = true
+        harness.holdRightOption()
+        #expect(harness.coordinator.mode == .hold)
+        harness.releaseRightOption()
         #expect(harness.recognizer.finishes == [true])
     }
 

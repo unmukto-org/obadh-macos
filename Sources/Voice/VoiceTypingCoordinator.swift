@@ -94,6 +94,12 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
     private var dictation: Dictation?
     private var nextDictation = 0
     private var machineTimer: Timer?
+    /// The modifier state carried by the last key event this input method was
+    /// given. macOS can report no modifiers at all to a background process asked
+    /// directly (an input method has no Input Monitoring permission), so the clock
+    /// follows the events until the system has been seen to report a modifier.
+    private var eventFlags: UInt = 0
+    private var systemReportsModifiers = false
     private var watchdog: Timer?
     private var noticeTimer: Timer?
     private var isRequestingPermission = false
@@ -203,6 +209,9 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
         guard isEnabled || dictation != nil else { return .notHandled }
         lastClient = client
         lastHost = host
+        if event.type == .flagsChanged || event.type == .keyDown {
+            eventFlags = event.modifierFlags.rawValue
+        }
         switch event.type {
         case .flagsChanged:
             let actions = machine.flagsChanged(
@@ -662,7 +671,7 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
     /// Steps the shortcut machine's clock. Internal so tests can step it by hand.
     func tickMachine() {
         let actions = machine.tick(
-            at: environment.now(), flags: environment.modifierFlags(), mouseDown: environment.isMouseDown())
+            at: environment.now(), flags: currentModifierFlags(), mouseDown: environment.isMouseDown())
         if !actions.isEmpty {
             // No event came with this, so it acts on the dictation's own client,
             // or, to start one, on the client the hold was pressed in.
@@ -673,6 +682,19 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
             }
         }
         scheduleMachineTimer()
+    }
+
+    /// The modifiers down now: the system's answer when it gives real ones,
+    /// otherwise what the last key event said. The events are complete while
+    /// this input method has the field; a release it never sees ends with the
+    /// field (deactivation resets the machine).
+    private func currentModifierFlags() -> UInt {
+        let polled = environment.modifierFlags()
+        let modifiers = NSEvent.ModifierFlags([.command, .control, .option, .shift]).rawValue
+        if !systemReportsModifiers, polled & modifiers != 0 {
+            systemReportsModifiers = true
+        }
+        return systemReportsModifiers ? polled : eventFlags
     }
 
     private func startWatchdog() {
