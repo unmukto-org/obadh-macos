@@ -10,8 +10,8 @@ import Cocoa
 /// replace.
 ///
 /// Main-thread-confined, like the candidate bar's controller.
-final class VoiceIndicatorController: VoiceIndicating {
-    nonisolated(unsafe) static let shared = VoiceIndicatorController()
+final class VoiceIndicatorController: VoiceIndicating, @unchecked Sendable {
+    static let shared = VoiceIndicatorController()
 
     private var panel: VoiceIndicatorPanel?
     private var lastAnchor: CGRect?
@@ -19,44 +19,59 @@ final class VoiceIndicatorController: VoiceIndicating {
 
     private init() {}
 
+    // The coordinator calls these from InputMethodKit's callbacks and from main
+    // queue hops, which are the main thread but carry no actor annotation.
+    // `assumeIsolated` states that, and traps if it is ever untrue.
+
     func show(_ state: VoiceIndicatorState, anchor: CGRect?) {
-        let panel = ensurePanel()
-        if let anchor { lastAnchor = anchor }
-        if self.state != state {
-            self.state = state
-            panel.indicatorView.state = state
-            if case .notice(let notice) = state {
-                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-                    .announcement: notice.text,
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ])
-            } else if state == .listening {
-                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-                    .announcement: "Listening",
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ])
+        MainActor.assumeIsolated {
+            let panel = ensurePanel()
+            if let anchor { lastAnchor = anchor }
+            if self.state != state {
+                self.state = state
+                panel.indicatorView.state = state
+                announce(state)
             }
+            let size = panel.indicatorView.fittingSize
+            panel.setFrame(Self.frame(size: size, anchor: anchor ?? lastAnchor), display: true)
+            panel.orderFrontRegardless()
         }
-        let size = panel.indicatorView.fittingSize
-        panel.setFrame(Self.frame(size: size, anchor: anchor ?? lastAnchor), display: true)
-        panel.orderFrontRegardless()
     }
 
     func setLevel(_ level: Float) {
-        guard state == .listening else { return }
-        panel?.indicatorView.level = CGFloat(level)
+        MainActor.assumeIsolated {
+            guard state == .listening else { return }
+            panel?.indicatorView.level = CGFloat(level)
+        }
     }
 
     func hide() {
-        state = nil
-        lastAnchor = nil
-        panel?.orderOut(nil)
+        MainActor.assumeIsolated {
+            state = nil
+            lastAnchor = nil
+            panel?.orderOut(nil)
+        }
+    }
+
+    /// VoiceOver says what the indicator shows: that it is listening, and any
+    /// notice.
+    @MainActor private func announce(_ state: VoiceIndicatorState) {
+        let text: String
+        switch state {
+        case .listening: text = "Listening"
+        case .notice(let notice): text = notice.text
+        case .starting, .finishing: return
+        }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: text,
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     /// Under the caret's line, as the candidate bar sits. A host that reports no
     /// caret still has to show that the microphone is on, so the indicator then
     /// goes to the bottom centre of the screen the pointer is on.
-    static func frame(size: CGSize, anchor: CGRect?) -> CGRect {
+    @MainActor static func frame(size: CGSize, anchor: CGRect?) -> CGRect {
         let visibleFrames = NSScreen.screens.map(\.visibleFrame)
         if let anchor {
             return CandidatePlacement.frame(anchor: anchor, size: size, visibleFrames: visibleFrames, gap: 6)
@@ -66,11 +81,11 @@ final class VoiceIndicatorController: VoiceIndicating {
         return fallbackFrame(size: size, in: screen)
     }
 
-    static func fallbackFrame(size: CGSize, in screen: CGRect) -> CGRect {
+    nonisolated static func fallbackFrame(size: CGSize, in screen: CGRect) -> CGRect {
         CGRect(x: screen.midX - size.width / 2, y: screen.minY + 96, width: size.width, height: size.height)
     }
 
-    private func ensurePanel() -> VoiceIndicatorPanel {
+    @MainActor private func ensurePanel() -> VoiceIndicatorPanel {
         if let panel { return panel }
         let panel = VoiceIndicatorPanel()
         self.panel = panel

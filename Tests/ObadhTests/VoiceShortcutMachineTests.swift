@@ -218,6 +218,28 @@ struct VoiceShortcutMachineTests {
         #expect(machine.flagsChanged(keyCode: Key.rightOption, flags: 0, at: 1) == [.endHold])
     }
 
+    /// A host that delivers modifier changes without the key's code. The side bits
+    /// in the flags still say which Option key it is.
+    @Test func worksWithoutAKeyCodeWhenTheFlagsHaveSideBits() {
+        var machine = machine()
+        #expect(machine.flagsChanged(keyCode: 0, flags: Flag.leftOption, at: 0).isEmpty)
+        #expect(machine.tick(at: 1, flags: Flag.leftOption, mouseDown: false).isEmpty, "the left key is not the shortcut")
+        _ = machine.flagsChanged(keyCode: 0, flags: 0, at: 1.5)
+
+        #expect(machine.flagsChanged(keyCode: 0, flags: Flag.rightOption, at: 2).isEmpty)
+        #expect(machine.tick(at: 2 + delay, flags: Flag.rightOption, mouseDown: false) == [.startHold])
+        #expect(machine.flagsChanged(keyCode: 0, flags: 0, at: 3) == [.endHold])
+    }
+
+    /// With neither a key code nor side bits, either Option key holds. Less exact,
+    /// but hold to talk still works.
+    @Test func worksWithNeitherAKeyCodeNorSideBits() {
+        var machine = machine()
+        #expect(machine.flagsChanged(keyCode: 0, flags: Flag.option, at: 0).isEmpty)
+        #expect(machine.tick(at: delay, flags: Flag.option, mouseDown: false) == [.startHold])
+        #expect(machine.flagsChanged(keyCode: 0, flags: 0, at: 1) == [.endHold])
+    }
+
     @Test func resetForgetsAHoldInProgress() {
         var machine = machine()
         _ = machine.flagsChanged(keyCode: Key.rightOption, flags: Flag.rightOption, at: 0)

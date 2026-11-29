@@ -879,6 +879,26 @@ struct VoiceMarkedTextPlanTests {
         #expect(opening.step(for: snapshot("“চলো”", stable: "“চলো”", final: true))?.desiredText == " “চলো”")
     }
 
+    /// With no caret reported, the indicator still has to be somewhere visible.
+    @Test func theIndicatorFallsBackToTheBottomCentreOfTheScreen() {
+        let screen = CGRect(x: 0, y: 40, width: 1440, height: 860)
+        let frame = VoiceIndicatorController.fallbackFrame(size: CGSize(width: 120, height: 28), in: screen)
+        #expect(frame.midX == screen.midX)
+        #expect(frame.minY == screen.minY + 96)
+        #expect(screen.contains(frame))
+    }
+
+    @Test func noticesReadAsPlainSentencesAndOnlyOneOpensSettings() {
+        let all: [VoiceNotice] = [.requestingMicrophone, .microphoneAllowed, .microphoneDenied, .noMicrophone,
+                                  .microphoneFailed, .modelMissing, .secureField, .stoppedForSilence, .tooMuchAudio]
+        for notice in all {
+            #expect(!notice.text.isEmpty)
+            #expect(notice.text.allSatisfy { $0.isASCII }, "control text is plain English: \(notice.text)")
+        }
+        #expect(all.filter(\.opensMicrophoneSettings) == [.microphoneDenied])
+        #expect(VoiceNotice.requestingMicrophone.duration == nil, "it stays until macOS's prompt is answered")
+    }
+
     @Test func keyboardPunctuationMapsToTheMarksIOSOffers() {
         #expect(VoiceKeyboardPunctuation.mark(for: ".", placed: []) == "।")
         #expect(VoiceKeyboardPunctuation.mark(for: ",", placed: []) == ",")

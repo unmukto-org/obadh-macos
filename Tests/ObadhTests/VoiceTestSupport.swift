@@ -75,10 +75,16 @@ final class FakeCapture: VoiceAudioCapturing, @unchecked Sendable {
     private(set) var starts = 0
     private(set) var stops = 0
 
-    func start() throws {
-        if let startError { throw startError }
+    /// Answers at once, on the caller's thread, so a test sees the outcome
+    /// without waiting.
+    func start(_ completion: @escaping @Sendable (Error?) -> Void) {
+        if let startError {
+            completion(startError)
+            return
+        }
         starts += 1
         isRunning = true
+        completion(nil)
     }
 
     func stop() {

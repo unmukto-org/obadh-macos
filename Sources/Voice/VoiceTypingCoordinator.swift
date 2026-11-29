@@ -416,16 +416,6 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
         // The dictation's span is taken before the microphone opens and the model
         // loads, so everything from the first buffer on belongs to it.
         recognizer.begin(dictationID: id)
-        do {
-            try capture.start()
-        } catch {
-            log.error("voice: capture did not start: \(String(describing: error), privacy: .public)")
-            recognizer.cancel()
-            recognizer.unload()
-            let noInput = (error as? VoiceAudioCapture.CaptureError) == .noInput
-            show(noInput ? .noMicrophone : .microphoneFailed, anchor: anchor)
-            return
-        }
         recognizer.load(streaming: configuration)
 
         self.dictation = dictation
@@ -433,6 +423,26 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
         environment.indicator.show(.starting, anchor: anchor)
         startWatchdog()
         log.notice("voice: dictation started (\(mode == .hold ? "hold" : "toggle", privacy: .public))")
+
+        // The hardware is opened off the main thread (see `VoiceAudioCapture`), so
+        // the answer usually comes back later. If the dictation has ended by then,
+        // its `stop` is already queued behind this start.
+        capture.start { [weak self] error in
+            if Thread.isMainThread {
+                self?.captureStarted(error, for: id)
+            } else {
+                DispatchQueue.main.async { self?.captureStarted(error, for: id) }
+            }
+        }
+    }
+
+    private func captureStarted(_ error: Error?, for id: String) {
+        guard let error, let dictation, dictation.id == id else { return }
+        log.error("voice: capture did not start: \(String(describing: error), privacy: .public)")
+        let anchor = CaretAnchor.rect(for: dictation.client)
+        let noInput = (error as? VoiceAudioCapture.CaptureError) == .noInput
+        end(dictation, commitTail: true)
+        show(noInput ? .noMicrophone : .microphoneFailed, anchor: anchor)
     }
 
     // MARK: Recognition callbacks (main queue)
@@ -605,8 +615,6 @@ final class VoiceTypingCoordinator: @unchecked Sendable {
             dictation.captureStopped = true
             dictation.capture.stop()
         }
-        dictation.capture.onSamples = nil
-        dictation.capture.onLevel = nil
         dictation.recognizer.cancel()
         // Frees the model and zeroes the audio still in memory.
         dictation.recognizer.unload()

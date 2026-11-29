@@ -15,7 +15,10 @@ protocol VoiceAudioCapturing: AnyObject {
     var onFailure: (@Sendable (Error) -> Void)? { get set }
     /// Whether any buffer has arrived since the last start.
     var hasDelivered: Bool { get }
-    func start() throws
+    /// Opens the microphone. Returns at once; `completion` is called, on any
+    /// thread, with nil once audio is on its way or with why it is not.
+    func start(_ completion: @escaping @Sendable (Error?) -> Void)
+    /// Closes it. Returns at once.
     func stop()
 }
 
@@ -28,6 +31,11 @@ protocol VoiceAudioCapturing: AnyObject {
 /// Nothing is kept. Samples go to the recognizer's ring buffer, which holds the
 /// current dictation in memory and is zeroed when it ends; no audio is ever
 /// written to disk or sent anywhere.
+///
+/// Starting and stopping the hardware can take a while (a Bluetooth microphone
+/// takes a second or more to come up), so both happen on this object's own queue,
+/// never on the main thread: the input method answers every keystroke there, and
+/// an app being typed into waits on that answer.
 final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
     enum CaptureError: Error {
         /// No input device, or one that reports no usable format.
@@ -41,6 +49,8 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
     var onFailure: (@Sendable (Error) -> Void)?
 
     private let log = Logger(subsystem: "org.unmukto.obadh", category: "voice")
+    /// Everything that touches the engine runs here, in order.
+    private let queue = DispatchQueue(label: "org.unmukto.obadh.voice.capture", qos: .userInitiated)
     private let engine = AVAudioEngine()
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
@@ -71,34 +81,54 @@ final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
     }
 
-    func start() throws {
+    func start(_ completion: @escaping @Sendable (Error?) -> Void) {
         // A hard stop, whatever the caller is: automated tests must never record.
-        guard NSClassFromString("XCTestCase") == nil else { throw CaptureError.unavailableInTests }
+        guard NSClassFromString("XCTestCase") == nil else {
+            completion(CaptureError.unavailableInTests)
+            return
+        }
         lock.withLock { $0.wantsRunning = true }
-        guard !engine.isRunning else { return }
-        try installAndStart()
+        queue.async { [self] in
+            // Stopped again before the hardware was even asked for.
+            guard lock.withLock({ $0.wantsRunning }) else {
+                completion(nil)
+                return
+            }
+            do {
+                if !engine.isRunning { try installAndStart() }
+                completion(nil)
+            } catch {
+                lock.withLock { $0.wantsRunning = false }
+                completion(error)
+            }
+        }
     }
 
     func stop() {
         lock.withLock { $0.wantsRunning = false }
-        engine.inputNode.removeTap(onBus: 0)
-        if engine.isRunning { engine.stop() }
+        queue.async { [self] in
+            engine.inputNode.removeTap(onBus: 0)
+            if engine.isRunning { engine.stop() }
+        }
     }
 
     private func handleConfigurationChange() {
-        guard lock.withLock({ $0.wantsRunning }) else { return }
-        log.notice("voice: audio configuration changed; rebuilding capture")
-        do {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            // Drop the graph's cached formats so the rebuilt tap sees the current
-            // hardware.
-            engine.reset()
-            try installAndStart()
-        } catch {
-            log.error("voice: capture restart failed: \(String(describing: error), privacy: .public)")
-            lock.withLock { $0.wantsRunning = false }
-            onFailure?(error)
+        queue.async { [self] in
+            guard lock.withLock({ $0.wantsRunning }) else { return }
+            log.notice("voice: audio configuration changed; rebuilding capture")
+            do {
+                engine.inputNode.removeTap(onBus: 0)
+                engine.stop()
+                // Drop the graph's cached formats so the rebuilt tap sees the
+                // current hardware.
+                engine.reset()
+                try installAndStart()
+            } catch {
+                log.error("voice: capture restart failed: \(String(describing: error), privacy: .public)")
+                lock.withLock { $0.wantsRunning = false }
+                let onFailure = self.onFailure
+                DispatchQueue.main.async { onFailure?(error) }
+            }
         }
     }
 

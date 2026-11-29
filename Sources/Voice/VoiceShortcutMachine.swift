@@ -147,6 +147,17 @@ struct VoiceShortcutMachine {
                 }
             } else if flags & key.cocoaFlag == 0 {
                 modifierKeyDown = false
+            } else if VoiceShortcut.ModifierKey(keyCode: keyCode) == nil {
+                // An event that does not say which key moved. The flags still do,
+                // through the side bits when they are there, and otherwise only as
+                // far as "an Option key is down".
+                modifierKeyDown = Self.hasSideBits(flags)
+                    ? flags & (key.deviceFlag ?? key.cocoaFlag) != 0
+                    : true
+            } else if Self.hasSideBits(flags), let bit = key.deviceFlag {
+                // Another modifier key moved. The side bits say whether ours is
+                // still down, which catches a release that was never delivered.
+                modifierKeyDown = flags & bit != 0
             }
 
             if modifierKeyDown, !wasDown {
@@ -227,10 +238,14 @@ struct VoiceShortcutMachine {
     /// means up; set, the key has toggled, since the event was about this key.
     private static func isDown(_ key: VoiceShortcut.ModifierKey, flags: UInt, wasDown: Bool) -> Bool {
         guard flags & key.cocoaFlag != 0 else { return false }
-        let deviceBits: UInt = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x2000
-        if flags & deviceBits != 0, let bit = key.deviceFlag {
+        if hasSideBits(flags), let bit = key.deviceFlag {
             return flags & bit != 0
         }
         return !wasDown
+    }
+
+    /// Whether the flags carry IOKit's left/right bits at all.
+    private static func hasSideBits(_ flags: UInt) -> Bool {
+        flags & (0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x2000) != 0
     }
 }
