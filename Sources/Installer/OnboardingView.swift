@@ -39,16 +39,30 @@ struct OnboardingView: View {
         /// from Keyboard settings finishes setup on its own.
         case turnOnManually
         case confirmUninstall
+        /// Voice typing: its switch and both shortcuts, shown once Obadh is on.
+        case voice
         case finished(Outcome)
         case failed(Problem, detail: String)
     }
 
-    var onFinish: () -> Void = { NSApp.terminate(nil) }
+    var onFinish: () -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @State private var screen: Screen = .welcome
+    @State private var screen: Screen
+
+    /// `startingAt` is for previews, which is how a screen deep in the flow gets
+    /// looked at without installing anything.
+    init(onFinish: @escaping () -> Void = { NSApp.terminate(nil) }, startingAt screen: Screen = .welcome) {
+        self.onFinish = onFinish
+        _screen = State(initialValue: screen)
+    }
     @State private var job: Task<Void, Never>?
     @State private var isRevealed = false
+    @State private var voiceEnabled = VoiceSettings.shared().isEnabled
+    /// Read when the voice screen appears, so it shows the shortcuts as they are
+    /// set on this Mac (an update keeps what the user chose) and whether macOS
+    /// has since taken either.
+    @State private var voiceShortcuts = VoiceShortcutStatus.evaluate(settings: .shared(), system: .none)
 
     private var newVersion: String { SystemInstall.bundledVersion?.description ?? "" }
 
@@ -118,6 +132,9 @@ struct OnboardingView: View {
             page("trash", "Uninstall Obadh?",
                  "This removes Obadh for everyone on this Mac. Your settings and learned words are kept, in case you install it again.")
 
+        case .voice:
+            voice
+
         case .finished(.allSet):
             page("checkmark.seal.fill", "You're all set",
                  "Press the Globe key or Control-Space to switch to Obadh, then type Bangla in Roman letters.", tint: .green)
@@ -165,6 +182,92 @@ struct OnboardingView: View {
         }
     }
 
+    /// Voice typing, introduced where the user has just finished setting Obadh up:
+    /// what it is, the switch, and the two shortcuts exactly as they are set.
+    private var voice: some View {
+        VStack(spacing: 0) {
+            halo("mic.fill", size: 72)
+            title("Voice typing")
+                .padding(.top, 18)
+            message("Speak Bangla and Obadh types it. Your speech is recognized on this Mac and never leaves it.")
+                .padding(.top, 10)
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Voice typing").font(BrandFont.body)
+                    Spacer()
+                    Toggle("Voice typing", isOn: $voiceEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(.obadhTeal)
+                }
+                .padding(.vertical, 10)
+                .onChange(of: voiceEnabled) { _, enabled in
+                    VoiceSettings.shared().isEnabled = enabled
+                    InputSourceInstaller.log.notice("setup: voice typing \(enabled ? "on" : "off", privacy: .public)")
+                }
+
+                ForEach(VoiceShortcutRole.allCases.reversed(), id: \.self) { role in
+                    Divider()
+                    HStack {
+                        Text(role.title).font(BrandFont.body)
+                        Spacer()
+                        keycaps(voiceShortcuts[role].shortcut)
+                    }
+                    .padding(.vertical, 9)
+                    .opacity(voiceEnabled ? 1 : 0.45)
+                }
+            }
+            .padding(.horizontal, 16)
+            .background(RoundedRectangle(cornerRadius: 12).fill(.ultraThinMaterial))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.obadhTeal.opacity(0.2), lineWidth: 1))
+            .padding(.top, 16)
+
+            Text(voiceNote)
+                .font(BrandFont.caption)
+                .foregroundStyle(voiceShortcuts.hasConflict ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+        }
+        .onAppear {
+            voiceEnabled = VoiceSettings.shared().isEnabled
+            voiceShortcuts = VoiceShortcutStatus.evaluate(settings: .shared(), system: .current())
+        }
+    }
+
+    /// Where to change the shortcuts, or, when macOS already uses one of them on
+    /// this Mac, that instead: a shortcut that will not work should not be
+    /// introduced as if it did.
+    private var voiceNote: String {
+        for role in VoiceShortcutRole.allCases {
+            let item = voiceShortcuts[role]
+            if let shortcut = item.shortcut, let conflict = item.conflicts.first {
+                return "\(shortcut.displayString) will not work yet: \(conflict.message) Choose another in Obadh's Settings."
+            }
+        }
+        return "It works while Obadh is the selected input source. Change the shortcuts in Settings, in Obadh's menu in the menu bar."
+    }
+
+    private func keycaps(_ shortcut: VoiceShortcut?) -> some View {
+        HStack(spacing: 4) {
+            if let shortcut {
+                ForEach(Array(shortcut.keycaps.enumerated()), id: \.offset) { _, cap in
+                    Text(cap)
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 24, minHeight: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.obadhTeal.opacity(scheme == .dark ? 0.22 : 0.14))
+                        )
+                }
+            } else {
+                Text("None").font(BrandFont.body).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     // MARK: - Actions
 
     @ViewBuilder private var actions: some View {
@@ -183,7 +286,8 @@ struct OnboardingView: View {
                 secondaryButtons(("Uninstall…", confirmUninstall))
             case .plan(.installed(isOn: true)):
                 primaryButton("Done", action: onFinish)
-                secondaryButtons(("Reinstall", { install(updating: true) }), ("Uninstall…", confirmUninstall))
+                secondaryButtons(("Voice Typing", { stop(); go(.voice) }), ("Reinstall", { install(updating: true) }),
+                                 ("Uninstall…", confirmUninstall))
             case .plan(.installed(isOn: false)):
                 primaryButton("Turn On") { run { await turnOn() } }
                 secondaryButtons(("Uninstall…", confirmUninstall))
@@ -205,6 +309,13 @@ struct OnboardingView: View {
             case .confirmUninstall:
                 primaryButton("Uninstall") { uninstall() }
                 secondaryButtons(("Cancel", check))
+
+            case .voice:
+                primaryButton("Done", action: onFinish)
+
+            // Obadh is on: one more screen, for voice typing.
+            case .finished(.allSet), .finished(.upToDate):
+                primaryButton("Continue") { go(.voice) }
 
             case .finished:
                 primaryButton("Done", action: onFinish)
@@ -515,12 +626,12 @@ struct OnboardingView: View {
             .frame(height: 45)
     }
 
-    private func halo(_ symbol: String, tint: Color = .obadhTeal) -> some View {
+    private func halo(_ symbol: String, tint: Color = .obadhTeal, size: CGFloat = 104) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 42, weight: .regular))
+            .font(.system(size: size * 0.4, weight: .regular))
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(scheme == .dark ? tint : Color.obadhDeep)
-            .frame(width: 104, height: 104)
+            .frame(width: size, height: size)
             .background(
                 Circle()
                     .fill(.ultraThinMaterial)
@@ -568,4 +679,8 @@ struct OnboardingView: View {
 
 #Preview {
     OnboardingView(onFinish: {})
+}
+
+#Preview("Voice typing") {
+    OnboardingView(onFinish: {}, startingAt: .voice)
 }
