@@ -48,5 +48,9 @@
 	<string>MenuIcon.tiff</string>
 	<key>TISIconIsTemplate</key>
 	<true/>
+	<!-- Voice typing. macOS shows this in its microphone prompt, which appears the
+	     first time voice typing is used and names this bundle, the input method. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Obadh listens while you use voice typing and turns your speech into Bangla text on this Mac. Audio is never saved or sent anywhere.</string>
 </dict>
 </plist>

@@ -1,0 +1,189 @@
+import Accelerate
+import AVFoundation
+import os
+
+/// The microphone boundary. A protocol so the tests drive voice typing end to end
+/// with audio from memory and never open a device.
+protocol VoiceAudioCapturing: AnyObject {
+    /// Called on the audio thread with 16 kHz mono samples. The buffer is reused
+    /// for the next call: copy out of it, do not keep it.
+    var onSamples: (@Sendable (UnsafeBufferPointer<Float>) -> Void)? { get set }
+    /// Called on the audio thread with the loudness of each buffer, 0 to 1.
+    var onLevel: (@Sendable (Float) -> Void)? { get set }
+    /// Called on the main queue when the hardware changed and capture could not
+    /// be brought back.
+    var onFailure: (@Sendable (Error) -> Void)? { get set }
+    /// Whether any buffer has arrived since the last start.
+    var hasDelivered: Bool { get }
+    func start() throws
+    func stop()
+}
+
+/// Microphone to 16 kHz mono Float32, plus loudness for the listening indicator.
+///
+/// Adapted from obadh-ios's `VoiceAudioCapture`: the same tap, converter and
+/// route-change handling, without the audio session (macOS has none) and without
+/// the shared level page (there is no second process to show levels to).
+///
+/// Nothing is kept. Samples go to the recognizer's ring buffer, which holds the
+/// current dictation in memory and is zeroed when it ends; no audio is ever
+/// written to disk or sent anywhere.
+final class VoiceAudioCapture: VoiceAudioCapturing, @unchecked Sendable {
+    enum CaptureError: Error {
+        /// No input device, or one that reports no usable format.
+        case noInput
+        /// Started from a test run. The microphone is never opened by tests.
+        case unavailableInTests
+    }
+
+    var onSamples: (@Sendable (UnsafeBufferPointer<Float>) -> Void)?
+    var onLevel: (@Sendable (Float) -> Void)?
+    var onFailure: (@Sendable (Error) -> Void)?
+
+    private let log = Logger(subsystem: "org.unmukto.obadh", category: "voice")
+    private let engine = AVAudioEngine()
+    private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+    private var converter: AVAudioConverter?
+    /// Reused for every buffer, so the tap allocates nothing per buffer.
+    private var converted: AVAudioPCMBuffer?
+    private struct State {
+        var hasDelivered = false
+        var wantsRunning = false
+    }
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+    private var configurationObserver: NSObjectProtocol?
+
+    var hasDelivered: Bool { lock.withLock { $0.hasDelivered } }
+
+    init() {
+        // macOS stops the engine and changes the hardware format when the input
+        // device changes (AirPods connecting, a headset unplugged). The tap and
+        // converter are built for the old format, so without this every later
+        // buffer fails to convert and is silently dropped.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            self?.handleConfigurationChange()
+        }
+    }
+
+    deinit {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+    }
+
+    func start() throws {
+        // A hard stop, whatever the caller is: automated tests must never record.
+        guard NSClassFromString("XCTestCase") == nil else { throw CaptureError.unavailableInTests }
+        lock.withLock { $0.wantsRunning = true }
+        guard !engine.isRunning else { return }
+        try installAndStart()
+    }
+
+    func stop() {
+        lock.withLock { $0.wantsRunning = false }
+        engine.inputNode.removeTap(onBus: 0)
+        if engine.isRunning { engine.stop() }
+    }
+
+    private func handleConfigurationChange() {
+        guard lock.withLock({ $0.wantsRunning }) else { return }
+        log.notice("voice: audio configuration changed; rebuilding capture")
+        do {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            // Drop the graph's cached formats so the rebuilt tap sees the current
+            // hardware.
+            engine.reset()
+            try installAndStart()
+        } catch {
+            log.error("voice: capture restart failed: \(String(describing: error), privacy: .public)")
+            lock.withLock { $0.wantsRunning = false }
+            onFailure?(error)
+        }
+    }
+
+    private func installAndStart() throws {
+        let input = engine.inputNode
+        let hardware = input.inputFormat(forBus: 0)
+        guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw CaptureError.noInput }
+        // The converter is built from the first real buffer (see `handle`), so it
+        // always matches what the hardware actually delivers.
+        converter = nil
+        converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 16_000 / 2)
+        // About 50 ms: small enough that text and the indicator feel immediate.
+        let frames = AVAudioFrameCount(hardware.sampleRate * 0.05)
+        input.removeTap(onBus: 0)
+        // `format: nil` taps in the node's own format. A format that no longer
+        // matches the hardware raises an Objective-C exception; nil cannot mismatch.
+        input.installTap(onBus: 0, bufferSize: frames, format: nil) { [weak self] buffer, _ in
+            self?.handle(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+        lock.withLock { $0.hasDelivered = false }
+        log.notice("voice: capture started at \(hardware.sampleRate, privacy: .public) Hz")
+    }
+
+    private func handle(_ buffer: AVAudioPCMBuffer) {
+        guard let output = converted else { return }
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: targetFormat)
+        }
+        guard let converter else { return }
+        output.frameLength = 0
+        var supplied = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            if supplied {
+                status.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, let channel = output.floatChannelData?[0], output.frameLength > 0 else { return }
+        lock.withLock { $0.hasDelivered = true }
+        let samples = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))
+        if let onLevel { onLevel(Self.level(of: samples)) }
+        onSamples?(samples)
+    }
+
+    /// Loudness, 0 to 1: -55 dBFS (a quiet room) to -12 dBFS (close speech), eased.
+    /// The same mapping obadh-ios uses for its voice light.
+    static func level(of samples: UnsafeBufferPointer<Float>) -> Float {
+        guard let base = samples.baseAddress, !samples.isEmpty else { return 0 }
+        var rms: Float = 0
+        vDSP_rmsqv(base, 1, &rms, vDSP_Length(samples.count))
+        let decibels = 20 * log10(max(rms, 1e-7))
+        let linear = min(max((decibels + 55) / 43, 0), 1)
+        return linear * linear * (3 - 2 * linear)
+    }
+}
+
+/// The microphone permission, as macOS records it for the input method.
+protocol VoiceMicrophonePermission {
+    var state: VoiceMicrophonePermissionState { get }
+    /// Puts up macOS's prompt. Called only when `state` is `.undetermined`.
+    func request(_ completion: @escaping @Sendable (Bool) -> Void)
+}
+
+enum VoiceMicrophonePermissionState: Equatable {
+    case granted, undetermined, denied
+}
+
+struct SystemMicrophonePermission: VoiceMicrophonePermission {
+    var state: VoiceMicrophonePermissionState {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: .granted
+        case .notDetermined: .undetermined
+        default: .denied
+        }
+    }
+
+    func request(_ completion: @escaping @Sendable (Bool) -> Void) {
+        AVCaptureDevice.requestAccess(for: .audio) { granted in
+            DispatchQueue.main.async { completion(granted) }
+        }
+    }
+}

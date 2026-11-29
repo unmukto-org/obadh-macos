@@ -1,0 +1,715 @@
+import Carbon.HIToolbox
+import Cocoa
+import InputMethodKit
+import os
+
+/// What voice typing needs from the input controller it is dictating into.
+protocol VoiceTypingHost: AnyObject {
+    /// Commit whatever is being typed, so dictated text starts after it.
+    func commitForVoice(_ client: IMKTextInput)
+}
+
+/// Voice typing in the input method: the shortcuts, one dictation at a time, and
+/// the text it writes.
+///
+/// It works only while Obadh is the active input source, because that is when
+/// InputMethodKit hands it key events and a text client to write to. That costs
+/// no permission beyond the microphone: there is no event tap, no Accessibility or
+/// Input Monitoring access, and no global hotkey that another app could lose keys
+/// to. docs/voice-typing.md sets out the trade.
+///
+/// The text goes in the way typed text does. Words the recognizer has settled on
+/// are inserted; the word still forming is marked (underlined) and rewritten as it
+/// changes. The policy for what is settled is obadh-ios's (`VoiceTranscriptBuilder`
+/// and `VoiceDraftReconciler`, shared copies).
+///
+/// Main-thread-confined, like everything the controller touches. Recognition runs
+/// on the pipeline's own queue and audio on the audio thread; both come back to
+/// the main queue before touching any state here.
+final class VoiceTypingCoordinator: @unchecked Sendable {
+    nonisolated(unsafe) static var shared = VoiceTypingCoordinator(environment: .live)
+
+    enum Mode: Equatable {
+        /// Listening while the shortcut is held.
+        case hold
+        /// Listening until the shortcut, Return or Escape.
+        case toggle
+    }
+
+    enum HandleResult: Equatable {
+        /// A voice shortcut or a key the dictation used. Nothing else sees it.
+        case consumed
+        /// Not for typing (a modifier change). Goes back to the host untouched.
+        case passThrough
+        /// Not voice typing's key. The controller handles it as usual.
+        case notHandled
+    }
+
+    /// Everything outside this class, so the tests can stand in for all of it.
+    struct Environment {
+        var settings: () -> VoiceSettings
+        var systemShortcuts: () -> SystemShortcuts
+        var permission: any VoiceMicrophonePermission
+        var makeCapture: () -> any VoiceAudioCapturing
+        var makeRecognizer: () -> any VoiceRecognizing
+        var modelConfiguration: () -> VoiceRecognitionPipeline.StreamingConfiguration?
+        var isSecureInput: () -> Bool
+        /// The modifier keys down right now, system-wide.
+        var modifierFlags: () -> UInt
+        var isMouseDown: () -> Bool
+        var now: () -> TimeInterval
+        var indicator: any VoiceIndicating
+        /// False in tests that step the clock themselves.
+        var usesTimers = true
+
+        nonisolated(unsafe) static let live = Environment(
+            settings: { .shared() },
+            systemShortcuts: { .current() },
+            permission: SystemMicrophonePermission(),
+            makeCapture: { VoiceAudioCapture() },
+            makeRecognizer: { VoiceRecognitionPipeline() },
+            modelConfiguration: { VoiceModel.configuration() },
+            isSecureInput: { IsSecureEventInputEnabled() },
+            modifierFlags: { NSEvent.modifierFlags.rawValue },
+            isMouseDown: { NSEvent.pressedMouseButtons != 0 },
+            now: { ProcessInfo.processInfo.systemUptime },
+            indicator: VoiceIndicatorController.shared
+        )
+    }
+
+    /// How long capture runs on after a stop, for the end of the last word. The
+    /// pipeline's post-roll plus a buffer's worth of margin.
+    static let postRollDuration: TimeInterval = 0.5
+    /// System shortcuts are read again at most this often.
+    static let shortcutRefreshInterval: TimeInterval = 5
+
+    private let log = Logger(subsystem: "org.unmukto.obadh", category: "voice")
+    private var environment: Environment
+    private var machine = VoiceShortcutMachine()
+    private(set) var shortcutStatus: VoiceShortcutStatus
+    private var shortcutsReadAt: TimeInterval = -.infinity
+    private var isEnabled = false
+
+    private var dictation: Dictation?
+    private var nextDictation = 0
+    private var machineTimer: Timer?
+    private var watchdog: Timer?
+    private var noticeTimer: Timer?
+    private var isRequestingPermission = false
+    /// The end of the last dictation's text, until the next key. See
+    /// `needsSpaceBeforeTypedWord`.
+    private var recentDictationTail: String?
+    /// The same, for the key being handled right now.
+    private var currentKeyTail: String?
+    /// Where events last came from, which is where a hold that starts on the clock
+    /// (no event comes with it) will dictate.
+    private var lastClient: IMKTextInput?
+    private weak var lastHost: VoiceTypingHost?
+
+    private final class Dictation {
+        let id: String
+        let mode: Mode
+        let client: IMKTextInput
+        let capture: any VoiceAudioCapturing
+        let recognizer: any VoiceRecognizing
+        var reconciler = VoiceDraftReconciler()
+        var recognized = VoiceTranscript.empty
+        var marks: [VoicePunctuation.Placed] = []
+        var nextMarkID = 0
+        var sequence: UInt64 = 0
+        var isFinishing = false
+        var isAudioFlowing = false
+        var startedAt: TimeInterval
+        var lastVoiceAt: TimeInterval
+        var finishRequestedAt: TimeInterval?
+        var captureStopped = false
+        weak var owner: AnyObject?
+
+        init(id: String, mode: Mode, client: IMKTextInput, owner: AnyObject,
+             capture: any VoiceAudioCapturing, recognizer: any VoiceRecognizing, now: TimeInterval) {
+            self.id = id
+            self.mode = mode
+            self.client = client
+            self.owner = owner
+            self.capture = capture
+            self.recognizer = recognizer
+            startedAt = now
+            lastVoiceAt = now
+        }
+    }
+
+    init(environment: Environment) {
+        self.environment = environment
+        shortcutStatus = VoiceShortcutStatus.evaluate(toggle: nil, hold: nil, system: .none)
+        refreshShortcuts(force: true)
+    }
+
+    // MARK: State for the controller and Settings
+
+    var isDictating: Bool { dictation != nil }
+    /// Turned on in Settings.
+    var isAvailable: Bool { isEnabled }
+    var mode: Mode? { dictation?.mode }
+
+    /// Whether the input method should ask InputMethodKit for modifier-change
+    /// events. Off with the feature, so a Mac that never uses voice typing gets
+    /// exactly the events it always did.
+    var wantsModifierEvents: Bool {
+        isEnabled && (shortcutStatus.hold.usable != nil || isDictating)
+    }
+
+    /// Reads the settings and the system's shortcuts again and re-checks ours
+    /// against them. Called when a text field becomes active and when Settings
+    /// changes something, so a shortcut macOS has since taken is noticed within a
+    /// moment, held back, and reported in Settings. The stored shortcut is never
+    /// changed by this.
+    func refreshShortcuts(force: Bool = false) {
+        let now = environment.now()
+        let settings = environment.settings()
+        let wasEnabled = isEnabled
+        isEnabled = settings.isEnabled
+        let toggle = settings.shortcut(for: .toggle), hold = settings.shortcut(for: .hold)
+        let changed = toggle != shortcutStatus.toggle.shortcut || hold != shortcutStatus.hold.shortcut
+        guard force || changed || wasEnabled != isEnabled
+                || now - shortcutsReadAt >= Self.shortcutRefreshInterval else { return }
+        shortcutsReadAt = now
+        let status = VoiceShortcutStatus.evaluate(toggle: toggle, hold: hold, system: environment.systemShortcuts())
+        if status != shortcutStatus {
+            for role in VoiceShortcutRole.allCases where status[role].conflicts != shortcutStatus[role].conflicts {
+                let conflicts = status[role].conflicts.map(\.message).joined(separator: " ")
+                log.notice("voice: \(role.rawValue, privacy: .public) shortcut \(conflicts.isEmpty ? "is free" : "conflicts: " + conflicts, privacy: .public)")
+            }
+        }
+        shortcutStatus = status
+        let usableToggle = isEnabled ? status.toggle.usable : nil
+        let usableHold = isEnabled ? status.hold.usable : nil
+        if machine.toggle != usableToggle || machine.hold != usableHold {
+            machine.reset()
+            machine.toggle = usableToggle
+            machine.hold = usableHold
+            scheduleMachineTimer()
+        }
+        if !isEnabled, dictation != nil { finishNow() }
+    }
+
+    // MARK: Events
+
+    /// Every key down and modifier change the controller receives comes here
+    /// first.
+    func handle(_ event: NSEvent, client: IMKTextInput, host: VoiceTypingHost) -> HandleResult {
+        guard isEnabled || dictation != nil else { return .notHandled }
+        lastClient = client
+        lastHost = host
+        switch event.type {
+        case .flagsChanged:
+            let actions = machine.flagsChanged(
+                keyCode: event.keyCode, flags: event.modifierFlags.rawValue, at: environment.now())
+            perform(actions, client: client, host: host)
+            scheduleMachineTimer()
+            return .passThrough
+
+        case .keyDown:
+            // Any key ends a notice, and ends the claim on the last dictation's text.
+            dismissNotice()
+            currentKeyTail = recentDictationTail
+            recentDictationTail = nil
+
+            let result = machine.keyDown(
+                keyCode: event.keyCode, flags: event.modifierFlags.rawValue, isRepeat: event.isARepeat)
+            perform(result.actions, client: client, host: host)
+            scheduleMachineTimer()
+            var outcome = HandleResult.notHandled
+            if result.consumed {
+                outcome = .consumed
+            } else if dictation != nil {
+                outcome = handleKeyWhileDictating(event)
+            }
+            // A dictation this very key ended: its text is what the key follows.
+            if let ended = recentDictationTail {
+                currentKeyTail = ended
+                recentDictationTail = nil
+            }
+            return outcome
+
+        default:
+            return .notHandled
+        }
+    }
+
+    /// The input menu's Start/Stop Voice Typing item: the toggle, without a key.
+    func toggleFromMenu(client: IMKTextInput, host: VoiceTypingHost) {
+        refreshShortcuts()
+        guard isEnabled || dictation != nil else { return }
+        perform([.toggle], client: client, host: host)
+    }
+
+    /// Whether a word about to be typed needs a space put before it: only when it
+    /// directly follows dictated text, which ends without one (as on iOS, so a mark
+    /// typed next attaches to it). Typed words bring their space after them, so
+    /// without this the first one would be glued on. The host has to confirm the
+    /// caret is still right after that text; if it cannot say, nothing is added.
+    func needsSpaceBeforeTypedWord(_ character: Character, client: IMKTextInput) -> Bool {
+        guard let tail = currentKeyTail else { return false }
+        currentKeyTail = nil
+        guard character.isLetter || character.isNumber,
+              let context = VoiceClientContext.textBeforeCaret(in: client) else { return false }
+        return context.hasSuffix(tail)
+    }
+
+    /// The controller is committing (the host asked, or focus is leaving): whatever
+    /// has been heard goes in now and the dictation ends.
+    func commitDictation(owner: AnyObject) {
+        guard let dictation, dictation.owner === owner else { return }
+        finishNow()
+    }
+
+    /// The controller's text field is going away.
+    func clientDidDeactivate(owner: AnyObject) {
+        commitDictation(owner: owner)
+        if lastHost === owner {
+            lastClient = nil
+            lastHost = nil
+        }
+        machine.reset()
+        scheduleMachineTimer()
+        // A notice belongs to the field it was shown for, except the one that is
+        // waiting on macOS's own prompt, which takes focus to show itself.
+        if !isRequestingPermission { dismissNotice() }
+    }
+
+    private func perform(_ actions: [VoiceShortcutMachine.Action], client: IMKTextInput, host: VoiceTypingHost) {
+        for action in actions {
+            switch action {
+            case .startHold:
+                if dictation == nil { start(.hold, client: client, host: host) }
+            case .endHold:
+                if dictation?.mode == .hold { finish() }
+            case .interruptHold:
+                if dictation?.mode == .hold { finishNow() }
+            case .toggle:
+                if dictation == nil {
+                    start(.toggle, client: client, host: host)
+                } else {
+                    finish()
+                }
+            }
+        }
+    }
+
+    /// A key that is not a voice shortcut, during a dictation.
+    private func handleKeyWhileDictating(_ event: NSEvent) -> HandleResult {
+        guard let dictation else { return .notHandled }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+        if modifiers.isEmpty {
+            switch event.keyCode {
+            case 53: // escape: drop the word still forming, keep what is in
+                cancel()
+                return .consumed
+            case 36, 76: // return, enter: done
+                finish()
+                return .consumed
+            case 51: // backspace takes back the last mark, if there is one
+                if !dictation.marks.isEmpty, !dictation.isFinishing {
+                    dictation.marks.removeLast()
+                    applyTranscript()
+                    return .consumed
+                }
+            default:
+                if dictation.mode == .toggle, !dictation.isFinishing,
+                   let characters = event.characters,
+                   let mark = VoiceKeyboardPunctuation.mark(for: characters, placed: dictation.marks.map(\.mark)) {
+                    place(mark)
+                    return .consumed
+                }
+            }
+        }
+        // Anything else is typing or a shortcut: the dictation ends here, with what
+        // it has, and the key goes on to do what it always does.
+        finishNow()
+        return .notHandled
+    }
+
+    // MARK: Starting
+
+    private func start(_ mode: Mode, client: IMKTextInput, host: VoiceTypingHost) {
+        guard dictation == nil, !isRequestingPermission else { return }
+        let anchor = CaretAnchor.rect(for: client)
+
+        // A password field. macOS normally switches away from an input method
+        // there, so this is a second lock on the same door.
+        guard !environment.isSecureInput() else {
+            show(.secureField, anchor: anchor)
+            return
+        }
+        guard let configuration = environment.modelConfiguration() else {
+            log.error("voice: the bundled speech model is missing")
+            show(.modelMissing, anchor: anchor)
+            return
+        }
+
+        switch environment.permission.state {
+        case .granted:
+            break
+        case .denied:
+            show(.microphoneDenied, anchor: anchor)
+            return
+        case .undetermined:
+            // macOS puts up its prompt, which takes focus from the text field, so
+            // the dictation cannot simply continue behind it. Once the answer is
+            // in, the next press starts it.
+            isRequestingPermission = true
+            show(.requestingMicrophone, anchor: anchor)
+            machine.reset()
+            environment.permission.request { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isRequestingPermission = false
+                    self.log.notice("voice: microphone \(granted ? "allowed" : "refused", privacy: .public)")
+                    self.show(granted ? .microphoneAllowed : .microphoneDenied, anchor: nil)
+                }
+            }
+            return
+        }
+
+        host.commitForVoice(client)
+
+        nextDictation += 1
+        let id = "dictation-\(nextDictation)"
+        let capture = environment.makeCapture()
+        let recognizer = environment.makeRecognizer()
+        let dictation = Dictation(id: id, mode: mode, client: client, owner: host,
+                                  capture: capture, recognizer: recognizer, now: environment.now())
+        dictation.reconciler.begin(dictationID: id, contextBefore: VoiceClientContext.textBeforeCaret(in: client))
+
+        recognizer.onTranscript = { [weak self] id, transcript in
+            DispatchQueue.main.async { self?.received(transcript, for: id) }
+        }
+        recognizer.onMarkAnchored = { [weak self] id, markID, afterWord in
+            DispatchQueue.main.async { self?.anchored(markID, afterWord: afterWord, for: id) }
+        }
+        recognizer.onVoiceActivity = { [weak self] in
+            DispatchQueue.main.async { self?.heardVoice(for: id) }
+        }
+        recognizer.onFinished = { [weak self] id in
+            DispatchQueue.main.async { self?.recognizerFinished(id) }
+        }
+        recognizer.onFailure = { [weak self] id, failure in
+            DispatchQueue.main.async { self?.recognizerFailed(failure, for: id) }
+        }
+        recognizer.onStreamingReady = { [weak self] ready in
+            guard !ready else { return }
+            DispatchQueue.main.async { self?.recognizerFailed(.noStreamingModel, for: id) }
+        }
+        capture.onSamples = { [weak recognizer] samples in recognizer?.append(samples) }
+        capture.onLevel = { [weak self] level in
+            DispatchQueue.main.async { self?.level(level, for: id) }
+        }
+        capture.onFailure = { [weak self] _ in
+            DispatchQueue.main.async { self?.captureFailed(for: id) }
+        }
+
+        // The dictation's span is taken before the microphone opens and the model
+        // loads, so everything from the first buffer on belongs to it.
+        recognizer.begin(dictationID: id)
+        do {
+            try capture.start()
+        } catch {
+            log.error("voice: capture did not start: \(String(describing: error), privacy: .public)")
+            recognizer.cancel()
+            recognizer.unload()
+            let noInput = (error as? VoiceAudioCapture.CaptureError) == .noInput
+            show(noInput ? .noMicrophone : .microphoneFailed, anchor: anchor)
+            return
+        }
+        recognizer.load(streaming: configuration)
+
+        self.dictation = dictation
+        dismissNotice()
+        environment.indicator.show(.starting, anchor: anchor)
+        startWatchdog()
+        log.notice("voice: dictation started (\(mode == .hold ? "hold" : "toggle", privacy: .public))")
+    }
+
+    // MARK: Recognition callbacks (main queue)
+
+    private func received(_ transcript: VoiceTranscript, for id: String) {
+        guard let dictation, dictation.id == id else { return }
+        dictation.recognized = transcript
+        applyTranscript()
+    }
+
+    private func anchored(_ markID: Int, afterWord: Int, for id: String) {
+        guard let dictation, dictation.id == id,
+              let index = dictation.marks.firstIndex(where: { $0.id == markID }) else { return }
+        dictation.marks[index].afterWord = afterWord
+        applyTranscript()
+    }
+
+    private func heardVoice(for id: String) {
+        guard let dictation, dictation.id == id else { return }
+        dictation.lastVoiceAt = environment.now()
+    }
+
+    private func level(_ level: Float, for id: String) {
+        guard let dictation, dictation.id == id else { return }
+        if !dictation.isAudioFlowing {
+            // The first buffer: only now is "Listening" true.
+            dictation.isAudioFlowing = true
+            dictation.lastVoiceAt = environment.now()
+            if !dictation.isFinishing {
+                environment.indicator.show(.listening, anchor: CaretAnchor.rect(for: dictation.client))
+            }
+        }
+        environment.indicator.setLevel(level)
+    }
+
+    private func recognizerFinished(_ id: String) {
+        guard let dictation, dictation.id == id else { return }
+        // The final transcript was published before this and is already in.
+        end(dictation, commitTail: true)
+    }
+
+    private func recognizerFailed(_ failure: VoiceSessionFailure, for id: String) {
+        guard let dictation, dictation.id == id else { return }
+        log.error("voice: recognition failed: \(failure.rawValue, privacy: .public)")
+        let anchor = CaretAnchor.rect(for: dictation.client)
+        end(dictation, commitTail: true)
+        show(failure == .audioOverflow ? .tooMuchAudio : .modelMissing, anchor: anchor)
+    }
+
+    private func captureFailed(for id: String) {
+        guard let dictation, dictation.id == id else { return }
+        let anchor = CaretAnchor.rect(for: dictation.client)
+        end(dictation, commitTail: true)
+        show(.microphoneFailed, anchor: anchor)
+    }
+
+    // MARK: Text
+
+    /// Writes the current transcript into the client: newly settled words are
+    /// inserted, the tentative tail is marked.
+    private func applyTranscript() {
+        guard let dictation else { return }
+        let merged = VoicePunctuation.merge(dictation.recognized, marks: dictation.marks)
+        dictation.sequence += 1
+        let snapshot = VoiceSessionSnapshot(
+            seq: dictation.sequence,
+            phase: merged.isFinal ? .idle : .listening,
+            heartbeat: Date(),
+            dictationID: dictation.id,
+            transcript: merged,
+            failure: nil
+        )
+        guard let step = dictation.reconciler.step(for: snapshot) else { return }
+        let plan = VoiceMarkedTextPlan(step)
+        let client = dictation.client
+        if !plan.insert.isEmpty {
+            client.insertText(plan.insert, replacementRange: Self.notFound)
+        }
+        if !plan.marked.isEmpty || (plan.insert.isEmpty && !step.currentText.isEmpty) {
+            Self.mark(plan.marked, in: client)
+        }
+        dictation.reconciler.didApply(step)
+        if !dictation.isFinishing, dictation.isAudioFlowing {
+            // Keep the indicator with the text as it grows and wraps.
+            environment.indicator.show(.listening, anchor: CaretAnchor.rect(for: client))
+        }
+    }
+
+    private func place(_ mark: String) {
+        guard let dictation else { return }
+        dictation.nextMarkID += 1
+        dictation.marks.append(.init(id: dictation.nextMarkID, mark: mark, afterWord: nil))
+        // Pinned once the words spoken before it have been recognized.
+        dictation.recognizer.anchorMark(id: dictation.nextMarkID)
+        applyTranscript()
+    }
+
+    private static let notFound = NSRange(location: NSNotFound, length: 0)
+
+    private static func mark(_ text: String, in client: IMKTextInput) {
+        guard !text.isEmpty else {
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            return
+        }
+        // The tail keeps the space that separates it from the committed words (the
+        // reconciler counts it as part of the tail). Only the word is underlined.
+        let marked = NSMutableAttributedString(string: text)
+        let leading = text.prefix(while: { $0.isWhitespace }).utf16.count
+        marked.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue,
+                            range: NSRange(location: leading, length: text.utf16.count - leading))
+        client.setMarkedText(marked, selectionRange: NSRange(location: text.utf16.count, length: 0),
+                             replacementRange: notFound)
+    }
+
+    // MARK: Ending
+
+    /// Stop, the unhurried way: the microphone runs on for the post-roll so the
+    /// last word is whole, the recognizer reads to the end, and the final text is
+    /// committed when it reports back.
+    private func finish() {
+        guard let dictation, !dictation.isFinishing else { return }
+        dictation.isFinishing = true
+        dictation.finishRequestedAt = environment.now()
+        dictation.recognizer.finish(postRoll: true)
+        environment.indicator.show(.finishing, anchor: CaretAnchor.rect(for: dictation.client))
+        guard environment.usesTimers else { return }
+        let id = dictation.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.postRollDuration) { [weak self] in
+            self?.endPostRoll(for: id)
+        }
+    }
+
+    /// Ends the post-roll now. For tests, which run without timers.
+    func completePostRoll() {
+        if let dictation { endPostRoll(for: dictation.id) }
+    }
+
+    /// The post-roll is over: close the microphone, and let the recognizer end at
+    /// the audio it has rather than wait for more.
+    private func endPostRoll(for id: String) {
+        guard let dictation, dictation.id == id, !dictation.captureStopped else { return }
+        dictation.captureStopped = true
+        dictation.capture.stop()
+        dictation.recognizer.finish(postRoll: false)
+    }
+
+    /// Stop at once, keeping everything heard: the tentative word is committed as
+    /// it stands. For a key pressed mid-dictation, a commit from the host, or focus
+    /// leaving, none of which can wait on the recognizer.
+    private func finishNow() {
+        guard let dictation else { return }
+        end(dictation, commitTail: true)
+    }
+
+    /// Escape: stop and drop the word still forming. Words already inserted stay;
+    /// they are ordinary text by now.
+    private func cancel() {
+        guard let dictation else { return }
+        end(dictation, commitTail: false)
+    }
+
+    private func end(_ dictation: Dictation, commitTail: Bool) {
+        guard self.dictation === dictation else { return }
+        self.dictation = nil
+        watchdog?.invalidate()
+        watchdog = nil
+        if !dictation.captureStopped {
+            dictation.captureStopped = true
+            dictation.capture.stop()
+        }
+        dictation.capture.onSamples = nil
+        dictation.capture.onLevel = nil
+        dictation.recognizer.cancel()
+        // Frees the model and zeroes the audio still in memory.
+        dictation.recognizer.unload()
+
+        let tail = dictation.reconciler.trackedText
+        if !tail.isEmpty {
+            if commitTail {
+                dictation.client.insertText(tail, replacementRange: Self.notFound)
+            } else {
+                Self.mark("", in: dictation.client)
+            }
+        }
+        let merged = VoicePunctuation.merge(dictation.recognized, marks: dictation.marks).text
+        let written = commitTail ? merged : String(merged.dropLast(tail.count))
+        recentDictationTail = written.isEmpty ? nil : String(written.suffix(12))
+        dictation.reconciler.end()
+        environment.indicator.hide()
+        log.notice("voice: dictation ended after \(self.environment.now() - dictation.startedAt, format: .fixed(precision: 1), privacy: .public)s")
+    }
+
+    // MARK: Clock
+
+    private func scheduleMachineTimer() {
+        machineTimer?.invalidate()
+        machineTimer = nil
+        guard environment.usesTimers, let interval = machine.tickInterval(at: environment.now()) else { return }
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
+            self?.tickMachine()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        machineTimer = timer
+    }
+
+    /// Steps the shortcut machine's clock. Internal so tests can step it by hand.
+    func tickMachine() {
+        let actions = machine.tick(
+            at: environment.now(), flags: environment.modifierFlags(), mouseDown: environment.isMouseDown())
+        if !actions.isEmpty {
+            // No event came with this, so it acts on the dictation's own client,
+            // or, to start one, on the client the hold was pressed in.
+            if let dictation, let host = dictation.owner as? VoiceTypingHost {
+                perform(actions, client: dictation.client, host: host)
+            } else if let client = lastClient, let host = lastHost {
+                perform(actions, client: client, host: host)
+            }
+        }
+        scheduleMachineTimer()
+    }
+
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        guard environment.usesTimers else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.checkDictation()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchdog = timer
+    }
+
+    /// Ends a dictation nothing else will: silence, a microphone that never
+    /// delivered, a finish the recognizer did not answer, a field that became
+    /// secure. Internal so tests can step it by hand.
+    func checkDictation() {
+        guard let dictation else { return }
+        let now = environment.now()
+        if environment.isSecureInput() {
+            cancel()
+            return
+        }
+        if let requested = dictation.finishRequestedAt {
+            if now - requested > VoiceSessionTiming.finishTimeout { finishNow() }
+            return
+        }
+        if !dictation.isAudioFlowing {
+            if now - dictation.startedAt > 3 {
+                let anchor = CaretAnchor.rect(for: dictation.client)
+                end(dictation, commitTail: true)
+                show(.microphoneFailed, anchor: anchor)
+            }
+            return
+        }
+        // Hands-free only: a held key says the user is still there.
+        if dictation.mode == .toggle, now - dictation.lastVoiceAt > VoiceSessionTiming.silenceEndsDictation {
+            log.notice("voice: silence ended the dictation")
+            finish()
+        }
+    }
+
+    // MARK: Notices
+
+    private func show(_ notice: VoiceNotice, anchor: CGRect?) {
+        noticeTimer?.invalidate()
+        noticeTimer = nil
+        environment.indicator.show(.notice(notice), anchor: anchor)
+        isShowingNotice = true
+        guard environment.usesTimers, let duration = notice.duration else { return }
+        let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
+            self?.dismissNotice()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        noticeTimer = timer
+    }
+
+    private var isShowingNotice = false
+
+    private func dismissNotice() {
+        guard isShowingNotice, !isRequestingPermission else { return }
+        isShowingNotice = false
+        noticeTimer?.invalidate()
+        noticeTimer = nil
+        if dictation == nil { environment.indicator.hide() }
+    }
+}

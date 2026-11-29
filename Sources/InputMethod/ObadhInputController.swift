@@ -48,15 +48,30 @@ final class ObadhInputController: IMKInputController {
         // At most once a day, and only a preferences read when not due. The check
         // itself runs in Obadh Updater, never in this process.
         UpdaterLauncher.checkIfDue()
+        // Voice typing's settings, and its shortcuts checked against the system's
+        // as they are now. Throttled; a preferences read when nothing changed.
+        VoiceTypingCoordinator.shared.refreshShortcuts()
+    }
+
+    /// Key downs, as always, plus modifier changes while voice typing can use them:
+    /// holding a modifier key to talk is seen only through these. With voice typing
+    /// off this is exactly what InputMethodKit sends by default.
+    override func recognizedEvents(_ sender: Any!) -> Int {
+        var events: NSEvent.EventTypeMask = .keyDown
+        if VoiceTypingCoordinator.shared.wantsModifierEvents { events.insert(.flagsChanged) }
+        return Int(events.rawValue)
     }
 
     override func deactivateServer(_ sender: Any!) {
+        // A dictation into this field ends with it, keeping what was heard.
+        VoiceTypingCoordinator.shared.clientDidDeactivate(owner: self)
         commitActive(sender)
         CandidateWindowController.shared.endComposition(owner: self)
         super.deactivateServer(sender)
     }
 
     override func commitComposition(_ sender: Any!) {
+        VoiceTypingCoordinator.shared.commitDictation(owner: self)
         commitActive(sender)
     }
 
@@ -85,6 +100,27 @@ final class ObadhInputController: IMKInputController {
         )
         settings.target = self
         menu.addItem(settings)
+        // Voice typing, while it is on: a way to start it that needs no shortcut,
+        // and the one thing about its shortcuts worth interrupting for.
+        let voice = VoiceTypingCoordinator.shared
+        if voice.isAvailable {
+            let item = NSMenuItem(
+                title: voice.isDictating ? "Stop Voice Typing" : "Start Voice Typing",
+                action: #selector(toggleVoiceTyping(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            menu.addItem(item)
+            if voice.shortcutStatus.hasConflict {
+                let conflict = NSMenuItem(
+                    title: "Voice Shortcut Conflict…",
+                    action: #selector(showPreferences(_:)),
+                    keyEquivalent: ""
+                )
+                conflict.target = self
+                menu.addItem(conflict)
+            }
+        }
         if let version = UpdaterLauncher.availableUpdate {
             let update = NSMenuItem(
                 title: "Update Obadh to \(version)…",
@@ -105,11 +141,24 @@ final class ObadhInputController: IMKInputController {
         UpdaterLauncher.showUpdater()
     }
 
+    @objc private func toggleVoiceTyping(_ sender: Any?) {
+        guard let client = client() else { return }
+        VoiceTypingCoordinator.shared.toggleFromMenu(client: client, host: self)
+    }
+
     // MARK: Input
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        guard let event, event.type == .keyDown,
-              let client = sender as? IMKTextInput else { return false }
+        guard let event, let client = sender as? IMKTextInput else { return false }
+
+        // Voice typing sees every event first: its shortcuts, and while it is
+        // listening, the keys that punctuate or end the dictation.
+        switch VoiceTypingCoordinator.shared.handle(event, client: client, host: self) {
+        case .consumed: return true
+        case .passThrough: return false
+        case .notHandled: break
+        }
+        guard event.type == .keyDown else { return false }
 
         // A word space changed is still held as marked text (see `HeldWord`). A
         // plain backspace puts back what was typed; any other key keeps the word
@@ -197,6 +246,11 @@ final class ObadhInputController: IMKInputController {
                   !CharacterSet.whitespacesAndNewlines.contains(scalar) else {
                 if session.isActive { commit(into: client) }
                 return false
+            }
+            if !session.isActive,
+               VoiceTypingCoordinator.shared.needsSpaceBeforeTypedWord(Character(scalar), client: client) {
+                // The first word typed straight after dictated text.
+                client.insertText(" ", replacementRange: notFound)
             }
             session.append(Character(scalar))
             refresh(client)
@@ -461,5 +515,12 @@ final class ObadhInputController: IMKInputController {
         }
         guard let client = client() else { return }
         presentCandidates(client)
+    }
+}
+
+extension ObadhInputController: VoiceTypingHost {
+    /// Dictated text starts after whatever was being typed, held word included.
+    func commitForVoice(_ client: IMKTextInput) {
+        commit(into: client)
     }
 }
