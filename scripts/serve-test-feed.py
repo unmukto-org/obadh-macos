@@ -27,8 +27,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSET = "Obadh.pkg"
-# PackageVerifier.sizeLimit in the updater that shipped in 1.1. It refuses a
-# larger package before downloading it.
+# PackageVerifier.sizeLimit in the updaters that shipped in 1.1 and 1.2, which
+# are the ones a rehearsal updates from. They refuse a larger package before
+# downloading it.
 SIZE_LIMIT = 64 << 20
 
 
@@ -82,7 +83,7 @@ def main():
         sys.exit("error: no package at %s. Run ./scripts/package.sh first." % arguments.pkg)
     size = os.path.getsize(arguments.pkg)
     if size > SIZE_LIMIT:
-        sys.exit("error: the package is %d bytes. The updater in 1.1 refuses anything over %d."
+        sys.exit("error: the package is %d bytes. The updaters in 1.1 and 1.2 refuse anything over %d."
                  % (size, SIZE_LIMIT))
     version = arguments.version or package_version(arguments.pkg)
     notes = ""

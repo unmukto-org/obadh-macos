@@ -129,6 +129,14 @@ build_package() {
   local stage="$DIST/pkgroot"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$INPUT_METHOD" "$stage/Obadh.app"
+  # The payload uses the newer compression pkgbuild picks for the input method's
+  # minimum macOS (its LSMinimumSystemVersion, from MACOSX_DEPLOYMENT_TARGET), which
+  # is what keeps engine 1.0's models under the installed updaters' limit below.
+  # Every macOS the input method runs on reads it; pkgbuild has it from 12.0.
+  local min_os; min_os="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$INPUT_METHOD/Contents/Info.plist")" \
+    || fail "the input method has no LSMinimumSystemVersion"
+  [ "${min_os%%.*}" -ge 12 ] 2>/dev/null \
+    || fail "the input method's minimum macOS is $min_os; pkgbuild --compression latest needs 12.0 or later"
   pkgbuild --root "$stage" \
     --install-location "$(dirname "${INSTALL_PATH}")" \
     --component-plist packaging/pkg/component.plist \
@@ -136,13 +144,20 @@ build_package() {
     --identifier "$PKG_IDENTIFIER" \
     --version "$VERSION" \
     --ownership recommended \
+    --compression latest \
+    --min-os-version "$min_os" \
     ${signing[@]+"${signing[@]}"} "$PKG" >/dev/null
   rm -rf "$stage"
-  # Obadh Updater refuses a package over 64 MiB (PackageVerifier.sizeLimit), and
-  # the updater that decides is the one already installed. 1.1 has this limit, so
-  # a larger package could never reach anyone through an update.
+  # Obadh Updater refuses a package over its PackageVerifier.sizeLimit, and the
+  # updater that decides is the one already installed. 1.1 and 1.2 refuse anything
+  # over 64 MiB, so a larger package could never reach anyone through an update.
   local size; size="$(stat -f %z "$PKG")"
   [ "$size" -le 67108864 ] || fail "dist/Obadh.pkg is $size bytes; installed updaters refuse anything over 67108864"
+  # And the build fails at 60 MiB, short of that wall, so a package that keeps
+  # growing is heard about while there is still room to act.
+  [ "$size" -le 62914560 ] \
+    || fail "dist/Obadh.pkg is $size bytes, over 62914560 (60 MiB); the updaters in 1.1 and 1.2 refuse anything over 64 MiB"
+  echo "    package: $size bytes, $((67108864 - size)) under the 64 MiB the installed updaters accept"
 }
 
 if [ "$LOCAL" -eq 1 ]; then

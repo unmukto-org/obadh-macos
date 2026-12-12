@@ -139,10 +139,15 @@ published release was built from; the updater behaves the same today):
   release's version, and be newer than what is installed. A `--local` package is
   refused. There is no debug switch, in 1.1 or now, that relaxes this, and none
   should be added: the checks are the thing being rehearsed.
-- It refuses a package over 64 MiB (67,108,864 bytes), in the feed, after the
-  download and again as root. 1.1's package was 6 MB; 1.2's is about 46 MB with
-  the speech model. `scripts/package.sh` now fails a package over the limit.
-  Raising the limit in a release helps only the release after it.
+- 1.1's and 1.2's updaters refuse a package over 64 MiB (67,108,864 bytes), in
+  the feed, after the download and again as root. 1.1's package was 6 MB, 1.2's
+  about 46 MB with the speech model, and engine 1.0's models bring it to about
+  60 MB, which fits only with the newer payload compression (`pkgbuild
+  --compression latest`, for the input method's minimum macOS).
+  `scripts/package.sh` fails a package over 60 MiB, short of the wall, so a
+  growing package is heard about before an update can no longer reach anyone.
+  The updater from engine 1.0's release allows 128 MiB; raising the limit in a
+  release helps only the releases it installs.
 - A download may take 15 minutes, Gatekeeper's assessment 120 s, expanding the
   package 120 s, and `installer` 15 minutes. All were set for a 6 MB package. The
   rehearsal is where a 46 MB one meets them.
