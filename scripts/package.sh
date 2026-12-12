@@ -103,6 +103,21 @@ check_voice_typing() {
 }
 
 "$ROOT/scripts/verify-voice-model.sh" >/dev/null || fail "the speech model does not match its manifest"
+"$ROOT/scripts/fetch-models.sh" --check || fail "the engine's model files do not match models.lock"
+
+# The engine's model files in the built input method must be the ones models.lock
+# pins, and nothing else: obadh_model_open reads fixed names from the directory.
+check_engine_models() {
+  local built="$INPUT_METHOD/Contents/Resources/ObadhModels/engine"
+  local source="$ROOT/Resources/ObadhModels/engine"
+  [ "$(ls "$built" 2>/dev/null)" = "$(ls "$source")" ] \
+    || fail "the engine's model files in the built input method are not the fetched set"
+  for file in "$source"/*; do
+    cmp -s "$file" "$built/$(basename "$file")" \
+      || fail "the engine's model file in the built input method differs: $(basename "$file")"
+  done
+  echo "    engine models: the files models.lock pins, intact"
+}
 
 rm -rf "$DIST"; mkdir -p "$DIST"
 
@@ -219,6 +234,7 @@ fi
 
 echo "==> verifying signatures…"
 check_voice_typing
+check_engine_models
 codesign --verify --strict --deep --verbose=1 "$APP"
 codesign --verify --strict --deep --verbose=1 "$INPUT_METHOD"
 codesign --verify --strict --verbose=1 "$UPDATER"
