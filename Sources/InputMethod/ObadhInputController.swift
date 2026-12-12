@@ -38,6 +38,11 @@ final class ObadhInputController: IMKInputController {
     /// Words the user has shown they mean, which auto-insert must leave alone.
     private let learnedWords = LearnedWordStore()
 
+    /// The committed text before the word being typed, read from the host when the
+    /// word begins. The text before a word does not change while it is typed, so
+    /// one read serves every keystroke of it.
+    private var wordContext = ""
+
     private var notFound: NSRange { NSRange(location: NSNotFound, length: 0) }
 
     // MARK: Lifecycle
@@ -264,10 +269,14 @@ final class ObadhInputController: IMKInputController {
                 if session.isActive { commit(into: client) }
                 return false
             }
-            if !session.isActive,
-               VoiceTypingCoordinator.shared.needsSpaceBeforeTypedWord(Character(scalar), client: client) {
-                // The first word typed straight after dictated text.
-                client.insertText(" ", replacementRange: notFound)
+            if !session.isActive {
+                if VoiceTypingCoordinator.shared.needsSpaceBeforeTypedWord(Character(scalar), client: client) {
+                    // The first word typed straight after dictated text.
+                    client.insertText(" ", replacementRange: notFound)
+                }
+                // Only with the bar on, which is the only thing a context is for:
+                // with it off there is no fetch, and no reason to ask the host.
+                wordContext = ObadhPreferences.candidateBarEnabled ? CommittedContext.before(in: client) : ""
             }
             session.append(Character(scalar))
             refresh(client)
@@ -482,6 +491,7 @@ final class ObadhInputController: IMKInputController {
         let generation = session.generation
         let limit = session.fetchLimit
         let baseline = session.baseline
+        let context = wordContext
         let isWordLike = session.isWordLike
         // The typo gate is behind the Settings toggle; loanword promotion is not, so
         // the corrections themselves are fetched whenever the bar is on.
@@ -494,7 +504,7 @@ final class ObadhInputController: IMKInputController {
         Self.candidateQueue.async {
             let fetch = CandidateFetch.run(
                 engine: engine, roman: roman, baseline: baseline,
-                context: "", limit: limit, isWordLike: isWordLike
+                context: context, limit: limit, isWordLike: isWordLike
             )
             DispatchQueue.main.async {
                 controller.mergeCandidates(
