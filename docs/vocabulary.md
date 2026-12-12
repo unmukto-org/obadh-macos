@@ -6,31 +6,27 @@ The differences are deliberate. This is the mapping, and the reasoning, so nobod
 
 ## What the engine means
 
-From `obadh.h` and the engine README:
+From `obadh.h` (C ABI 4) and the engine README:
 
 | Term | Meaning |
 | --- | --- |
-| `transliterate` | the deterministic core, Roman to Bangla, no lexicon |
-| candidate | one ranked lexicon word for the word currently being typed |
-| autocorrect | the active-word layer that produces those candidates (`obadh_autocorrect_*`) |
-| autosuggest | the next-word layer above already committed text (`obadh_autosuggest_*`) |
+| literal | the deterministic transliteration of a word's keys, Roman to Bangla, no model (`obadh_transliterate_keys`) |
+| candidate | one word offered for the word currently being typed |
+| rank | every candidate once, best first, in the order the ranker and obadh-lm give in the context of the text before the word (`obadh_session_rank`) |
+| gate list | the generator's own corrections in its own order, which `rank` also returns, for an app's decision to replace (`obadh_model_detailed`) |
+| next words | words offered after committed text, with no word being typed (`obadh_session_suggest`) |
 
-The engine README is explicit that autosuggest "does not run while a Roman token
-is active and does not replace active-word autocorrect". Autocorrect and
-autosuggest are different layers operating at different times.
-
-One engine symbol cuts across that split: `obadh_compose_suggestions` takes the
-**autocorrect** handle and returns candidates for the **active** word, despite
-being named "suggestions". That is where the collision described below starts.
+`rank` and next words are different calls at different times: one while a word
+is being typed, the other when none is.
 
 ## What this app calls them
 
 | Layer | Engine | This app's code | This app's interface |
 | --- | --- | --- | --- |
-| Roman to Bangla | `transliterate` | `transliterate` | not shown |
-| alternatives for the word being typed | candidates, `compose_suggestions` | `Candidate*` | Suggestions |
-| applying one without being asked | `suggest_detailed` plus a client gate | `AutoInsertGate` | Autocorrect |
-| next word | `autosuggest` | not built | not shown |
+| Roman to Bangla | literal, `obadh_transliterate_keys` | `literal(forKeys:)` | not shown |
+| alternatives for the word being typed | candidates, `obadh_session_rank` | `Candidate*` | Suggestions |
+| applying one without being asked | the gate list plus a client gate | `AutoInsertGate` | Autocorrect |
+| next word | `obadh_session_suggest` | not built | not shown |
 
 ## Drift 1: the interface says suggestions, the engine says candidates
 
@@ -40,10 +36,10 @@ that means nothing to someone typing Bangla, so the interface says
 "suggestions".
 
 The cost of that choice is a collision: the engine already uses "suggest" for
-autosuggest, which is next-word prediction. **"Show suggestions" in this app has
-nothing to do with autosuggest.** It shows alternative spellings for the word
-being typed, all of them from the autocorrect layer. This app does not ship
-autosuggest at all, and `BundledArtifactTests` pins that absence.
+next words (`obadh_session_suggest`). **"Show suggestions" in this app has
+nothing to do with next words.** It shows alternative spellings for the word
+being typed, all of them from the engine's ranking. This app does not offer next
+words at all.
 
 The engine's word is kept everywhere it is not shown to a user:
 
@@ -54,17 +50,17 @@ The engine's word is kept everywhere it is not shown to a user:
 - All of `Sources/Engine`, which is shared with obadh-ios and mirrors the C ABI
   one to one. That layer never drifts.
 
-## Drift 2: the Autocorrect section is only half the autocorrect layer
+## Drift 2: the Autocorrect section is only half of the word layer
 
-This one is easier to trip over. In the engine, autocorrect is the whole
-active-word layer, and it feeds both features in this app:
+This one is easier to trip over. In the engine, one call answers for the word
+being typed, and it feeds both features in this app:
 
-- the bar of alternatives, through `compose_suggestions`
-- auto-insert, through `suggest_detailed` plus `AutoInsertGate`
+- the bar of alternatives, through the ranked candidates of `obadh_session_rank`
+- auto-insert, through the gate list of the same answer plus `AutoInsertGate`
 
 The interface splits them across two sections, and names only the second one
 "Autocorrect". So turning off "Correct spelling automatically" does **not** turn
-off autocorrect. The bar keeps showing autocorrect candidates, because that
+off the corrections. The bar keeps showing the ranked candidates, because that
 switch governs only whether a correction is applied without being asked.
 
 The split is right for a person using it. "Suggestions" is what gets offered,
@@ -74,10 +70,9 @@ is why it is written down here.
 
 ## obadh-ios drifts differently
 
-obadh-ios calls its bar `SuggestionBarView`, and `KeyboardSuggestion.Source` is
-`{deterministic, autocorrect, autosuggest}`. There, "suggestion" is a genuine
-umbrella: one bar shows active-word corrections **and** next-word predictions,
-because iOS ships both.
+obadh-ios calls its bar `SuggestionBarView`. There, "suggestion" is a genuine
+umbrella: one bar shows corrections for the word being typed **and** next
+words, because iOS ships both.
 
 On macOS the bar only ever shows active-word candidates, so the same word covers
 less ground. Do not assume a term carries the same scope across the two clients.

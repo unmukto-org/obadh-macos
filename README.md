@@ -5,9 +5,10 @@ system input source through InputMethodKit, so it works in any application that
 accepts text.
 
 The transliteration is done by [obadh_engine](https://github.com/unmukto-org/obadh_engine),
-a Rust engine, through its C ABI. The layer that talks to the engine is shared with
-[obadh-ios](https://github.com/unmukto-org/obadh-ios): both use the same `ObadhBridgeClient`
-and auto-insert logic, so the two apps behave the same way against the engine.
+a Rust engine, through its C ABI. The layer that talks to the engine follows
+[obadh-ios](https://github.com/unmukto-org/obadh-ios): both decode the engine's
+records the same way and share the auto-insert gate, so the two apps behave the
+same way against the engine.
 
 ## Requirements
 
@@ -28,9 +29,13 @@ open Obadh.xcodeproj
 `bootstrap.sh` compiles the engine's C ABI into a universal
 `Frameworks/ObadhBridge.xcframework`, vendors its header from the resolved crate,
 builds sherpa-onnx from source into `Frameworks/SherpaOnnxC.xcframework` for voice
-typing (a few minutes the first time), downloads the speech model (28.6 MB, not
-kept in git) from [obadh-speech](https://github.com/unmukto-org/obadh-speech) and
-checks it against its committed manifest, and runs `xcodegen generate`. For signing, copy
+typing (a few minutes the first time), downloads the engine's model files from
+Hugging Face at the commits and SHA-256 sums in `models.lock` (the engine's own,
+vendored by the same script) and the speech model (28.6 MB) from
+[obadh-speech](https://github.com/unmukto-org/obadh-speech), checking each against
+its pin, and runs `xcodegen generate`. No model file is kept in git. Every build
+runs `scripts/fetch-models.sh` too, which makes no request once the files are
+there. For signing, copy
 `Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig` and set
 `DEVELOPMENT_TEAM`.
 
@@ -73,7 +78,10 @@ including digits and the symbol keys documented in
 A candidate bar follows the caret when the engine has alternatives to offer for the
 word being typed. The deterministic transliteration is the first candidate and
 starts selected, so typing that ignores the bar commits what the engine produces,
-unless a correction is promoted (below). The arrow keys, Tab, and Control-N or Control-P move
+unless a correction is promoted (below). The candidates after it are in the
+engine's ranked order, which reads the text before the word: the input method asks
+the application for it when a word begins, and ranks without it when the
+application gives none. The arrow keys, Tab, and Control-N or Control-P move
 through the candidates, Return or space commits the selected one, and Escape
 dismisses the bar. Number keys do not select candidates, because digits are part of
 the input scheme: `sonkha1` transliterates to সনখা১. Dragging the bar by the grip on
@@ -101,9 +109,13 @@ the other 28 pass through unchanged and get no bar, since there is nothing to
 choose between.
 
 The bar is an `NSPanel` that never becomes key, so keystrokes keep reaching the
-application being typed into. Its candidates come from the autocorrect lexicon in
-`Resources/ObadhModels`, read on a background queue so the FST search stays off the
-keystroke path.
+application being typed into. Its candidates come from the engine's ranking
+(`obadh_session_rank`) over the model files in `Resources/ObadhModels/engine`: the
+lexicon, the loanwords, the transliteration model, the ranker and obadh-lm, which
+the ranker reads. The ranking runs on a background queue, so it stays off the
+keystroke path; the marked text needs no model at all. A word longer than the
+engine's bound on a word's keys (64 characters) keeps its transliteration and gets
+no candidates.
 
 ## Settings
 
@@ -248,11 +260,11 @@ Sources/Installer/    the installer app: first-run setup and the privileged inst
 Sources/Updater/      Obadh Updater: the only code that uses the network
 Sources/Distribution/ brand views and the admin prompt, for the installer and updater
 Sources/Shared/       input-source registration, release identity and versions, voice shortcuts
-Sources/Engine/       engine bridge shared with obadh-ios (ObadhBridgeClient, AutoInsertGate)
+Sources/Engine/       engine bridge (ObadhBridgeClient, EngineRecords, AutoInsertGate), as in obadh-ios
 Sources/Voice/        voice typing: shortcuts, the dictation, capture, the indicator
 Sources/Voice/Shared/ recognition pipeline and transcript logic shared with obadh-ios
-Resources/            app icon, branding, menu-bar icon, the autocorrect lexicon, the speech model
-Tests/ObadhTests/     placement, composition, and bundled-artifact tests
+Resources/            app icon, branding, menu-bar icon, the fetched engine and speech models
+Tests/ObadhTests/     placement, composition, bundled-artifact and engine typing-case tests
 docs/                 vocabulary mapping, voice typing, how updates work, and how to release
 scripts/              build, install, packaging, and publishing
 Config/               signing configuration and entitlements
