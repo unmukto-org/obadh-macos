@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-shot dev setup: build the engine and speech xcframeworks and generate the
-# Xcode project.
+# One-shot dev setup: build the engine and speech xcframeworks, fetch the engine's
+# and the speech model's files, and generate the Xcode project.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -12,6 +12,8 @@ fi
 command -v xcodegen >/dev/null 2>&1 || { echo "install xcodegen: brew install xcodegen" >&2; exit 1; }
 
 ./scripts/build-rust-xcframework.sh
+# The engine's model files, pinned by models.lock.
+./scripts/fetch-models.sh
 # The speech runtime for voice typing. Skipped when already built; needs cmake.
 ./scripts/build-sherpa-onnx.sh
 ./scripts/fetch-voice-model.sh

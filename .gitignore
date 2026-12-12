@@ -22,6 +22,9 @@ xcuserdata/
 # Local status / roadmap notes (kept out of the public repo).
 /STATUS.md
 
+# The engine's model files, fetched by scripts/fetch-models.sh (models.lock).
+/Resources/ObadhModels/engine/
+
 # The speech model's files (28.6 MB) stay out of git; scripts/fetch-voice-model.sh
 # downloads them and checks them against the committed manifest.json.
 /Resources/ObadhModels/voice/bn-streaming/*.onnx
