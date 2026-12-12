@@ -46,11 +46,13 @@ enum PackageVerifier {
         }
     }
 
-    /// Anything over this is not ours. The package was 6 MB in 1.1 and is about
-    /// 46 MB from 1.2, with the speech model. The limit that applies to an update
-    /// is the installed updater's, not the new one's, so raising it here helps
-    /// nobody until the release after; scripts/package.sh fails a package over it.
-    static let sizeLimit: Int64 = 64 << 20
+    /// Anything over this is not ours. The package was 6 MB in 1.1, about 46 MB in
+    /// 1.2 with the speech model, and about 60 MB with engine 1.0's models. The
+    /// limit that applies to an update is the installed updater's, not the new
+    /// one's: 1.1 and 1.2 refuse anything over 64 MiB, so scripts/package.sh keeps
+    /// every package under that. This limit is the room a release installed by
+    /// this updater has.
+    static let sizeLimit: Int64 = 128 << 20
 
     /// Runs every check. Synchronous and slow (Gatekeeper can take seconds): call it
     /// off the main thread. `workDirectory` must be private to the caller; the

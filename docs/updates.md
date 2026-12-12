@@ -52,7 +52,9 @@ what gets installed is decided by the package itself, against Apple's signature
 chain. A package is installed only if all of these hold
 (`PackageVerifier`):
 
-1. It is a regular file of at most 64 MiB.
+1. It is a regular file of at most 128 MiB. The updaters in 1.1 and 1.2 allow
+   64 MiB, and an update is checked by the updater already installed, so
+   `scripts/package.sh` keeps every package under 64 MiB.
 2. `pkgutil --check-signature` reports it signed for distribution by a
    `Developer ID Installer: … (YRBZTPZS42)` certificate, chaining through Developer
    ID Certification Authority to Apple Root CA, and notarized by Apple.

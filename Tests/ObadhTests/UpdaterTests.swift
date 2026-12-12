@@ -156,6 +156,12 @@ struct ReleaseFeedTests {
         #expect(release.pageURL.absoluteString == "https://github.com/unmukto-org/obadh-macos/releases/tag/v1.2")
     }
 
+    /// Over what 1.1 and 1.2 accept, and within what this updater does.
+    @Test func aPackageBetweenTheOldAndTheNewLimitIsOffered() throws {
+        let release = try ReleaseFeed.decode(Self.payload(assets: [Self.asset(size: 100 << 20)]), source: .official)
+        #expect(release.package.size == 100 << 20)
+    }
+
     @Test func aMissingDigestIsAllowed() throws {
         let release = try ReleaseFeed.decode(Self.payload(assets: [Self.asset(digest: nil)]), source: .official)
         #expect(release.package.sha256 == nil)
@@ -264,10 +270,13 @@ struct ReleaseFeedTests {
         #expect(source.redirectAllowed(release.package.url))
     }
 
-    /// The updater already installed decides what it will accept. 1.1 shipped with
-    /// this limit, so it binds every package 1.1 is asked to install.
-    @Test func thePackageSizeLimitIsWhatShippedIn11() {
-        #expect(PackageVerifier.sizeLimit == 67_108_864)
+    /// The updater already installed decides what it will accept. 1.1 and 1.2
+    /// shipped with 64 MiB, which binds every package they are asked to install,
+    /// so scripts/package.sh keeps packages under it. This updater allows twice
+    /// that, so a release it installs has room.
+    @Test func thePackageSizeLimitLeavesRoomForLaterReleases() {
+        #expect(PackageVerifier.sizeLimit == 134_217_728)
+        #expect(PackageVerifier.sizeLimit > 67_108_864)
     }
 
     @Test func anOverrideOnlyServesItsOwnPaths() throws {
@@ -563,6 +572,37 @@ struct PackageVerifierTests {
         try #require(built.status == 0)
         if case .signature = verify(package, version: "9.9", installed: "1.0") {} else {
             Issue.record("an unsigned package passed")
+        }
+    }
+
+    /// A file of `size` bytes that takes no disk: the size check reads only the
+    /// length.
+    private func sparsePackage(size: UInt64, in work: URL) throws -> URL {
+        let url = work.appendingPathComponent("sparse.pkg")
+        try #require(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: size)
+        try handle.close()
+        return url
+    }
+
+    /// The size check runs first, so a 100 MiB package that is refused for its
+    /// signature got past it: over what 1.1 and 1.2 accept, within this limit.
+    @Test func aPackageUnderTheLimitGetsPastTheSizeCheck() throws {
+        let work = try FileSafety.makePrivateDirectory(prefix: "org.unmukto.obadh.tests")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let package = try sparsePackage(size: 100 << 20, in: work)
+        if case .signature = verify(package, version: "9.9", installed: "1.0") {} else {
+            Issue.record("a 100 MiB package did not reach the signature check")
+        }
+    }
+
+    @Test func aPackageOverTheLimitIsRefusedBeforeAnythingRuns() throws {
+        let work = try FileSafety.makePrivateDirectory(prefix: "org.unmukto.obadh.tests")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let package = try sparsePackage(size: UInt64(PackageVerifier.sizeLimit) + 1, in: work)
+        if case .file = verify(package, version: "9.9", installed: "1.0") {} else {
+            Issue.record("a package over the limit was not refused by its size")
         }
     }
 
