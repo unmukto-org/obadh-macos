@@ -1,10 +1,11 @@
 import Foundation
 
-/// One ranked correction from the engine's `suggest_detailed`, with the provenance
-/// the auto-insert gate is built on. Mirrors the packed C record exactly.
-struct DetailedCorrection: Equatable {
-    /// Frozen, append-only source codes from the engine (`FstCandidateSource`).
-    /// Unknown codes must be treated as not-auto-replaceable.
+/// One correction of the engine's generator (`obadh_model_detailed`, or the gate
+/// section of `obadh_session_rank`), with the provenance the auto-insert gate is
+/// built on. Mirrors the packed C record exactly.
+struct DetailedCorrection: Equatable, Sendable {
+    /// Frozen, append-only source codes from the engine. Unknown codes must be
+    /// treated as not auto-replaceable. Code 11 is not assigned.
     enum Source {
         static let exact: UInt8 = 0
         static let editDistance: UInt8 = 1
@@ -17,8 +18,6 @@ struct DetailedCorrection: Equatable {
         static let romanRepairExact: UInt8 = 8
         static let englishLoanwordExact: UInt8 = 9
         static let englishLoanwordFuzzy: UInt8 = 10
-        /// Exact aliases use a separate client policy, not word-frequency gates.
-        static let emoticonExact: UInt8 = 11
         /// The learned roman to Bangla channel; carries a calibrated confidence.
         static let transliteration: UInt8 = 12
     }
@@ -35,9 +34,11 @@ struct DetailedCorrection: Equatable {
     var confidence: UInt16? = nil
 }
 
-/// The client-owned auto-insert policy on the engine's primitives
-/// (`suggest_detailed` + `word_frequency`), per the settled architecture: the
-/// engine ships provenance, the client owns the decision.
+/// The client-owned auto-insert policy on the generator's own list (the gate
+/// section of `obadh_session_rank`) and the literal's lexicon frequency
+/// (`obadh_model_frequency`): the engine ships provenance, the client owns the
+/// decision. The bar shows the engine's learned order; this reads the generator's
+/// order, whatever the bar shows (engine design 7.1).
 ///
 /// Fires only when every hurdle passes:
 ///  - the top correction comes from a CONFIDENT channel (typo-shaped fixes:
@@ -53,8 +54,8 @@ struct DetailedCorrection: Equatable {
 ///    word (the frequency-RATIO rule — what fixes manus→মানুষ and bondu→বন্ধু,
 ///    whose typed forms are themselves rare lexicon entries).
 ///
-/// The learned transliteration channel (source 12, engine 0.10) is judged apart,
-/// on its calibrated confidence: see `transliterationConfidenceFloor`.
+/// The learned transliteration channel (source 12) is judged apart, on its
+/// calibrated confidence: see `transliterationConfidenceFloor`.
 enum AutoInsertGate {
     /// Channels that repair a typo rather than complete or guess a word.
     static let confidentSources: Set<UInt8> = [

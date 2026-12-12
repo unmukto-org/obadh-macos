@@ -9,21 +9,23 @@ import InputMethodKit
 ///
 /// The deterministic transliteration is shown as marked (underlined) text and
 /// committed on space/return. The candidate bar sits behind that: it offers the
-/// engine's corrections, but selection always starts on the deterministic word, so
-/// typing that never touches an arrow key commits exactly what it did before.
+/// engine's ranked candidates, but selection always starts on the deterministic
+/// word, so typing that never touches an arrow key commits exactly that word unless
+/// auto-insert armed a correction the bar shows.
 ///
 /// Everything here runs on the main thread, because that is where IMK delivers
 /// controller callbacks. InputMethodKit carries no actor annotations, so this is a
-/// documented contract rather than one the compiler checks; the single hop off the
-/// main thread is the autocorrect fetch, which comes straight back before it
-/// touches any state.
+/// documented contract rather than one the compiler checks; the hops off the main
+/// thread are the model's one-time open and the ranking fetch, which comes straight
+/// back before it touches any state.
 @objc(ObadhInputController)
 final class ObadhInputController: IMKInputController {
     private let engine = ObadhBridgeClient.shared
     private lazy var session = CompositionSession(engine: engine)
 
-    /// Autocorrect costs milliseconds per traversal, so it runs here rather than on
-    /// the keystroke. Serial, so fetches stay in order and at most one runs at a time.
+    /// Ranking costs milliseconds per word, so it runs here rather than on the
+    /// keystroke, and so does the model's one-time open. Serial, so fetches stay in
+    /// order and at most one runs at a time.
     private static let candidateQueue = DispatchQueue(
         label: "org.unmukto.inputmethod.obadh.candidates",
         qos: .userInitiated
@@ -42,9 +44,11 @@ final class ObadhInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
-        // Idempotent: opens the deterministic engine handle (and autocorrect /
-        // autosuggest if their artifacts are bundled).
-        _ = engine.configureModels(in: Bundle.main)
+        // Idempotent: opens the model files once, on the candidate queue, so the
+        // first activation never waits on them. Typing needs no model (the marked
+        // text comes from the keys alone), and every fetch queues behind the open.
+        let engine = self.engine
+        Self.candidateQueue.async { engine.openModel(in: .main) }
         // Before anything below writes to the preferences: whether this Obadh was
         // updated from one without voice typing is read from what an earlier
         // version left there. If so, the user is told once, at a pause.
@@ -406,8 +410,8 @@ final class ObadhInputController: IMKInputController {
 
     /// Record that the user meant this word, so auto-insert stops correcting it.
     ///
-    /// Off the main thread: `isLexiconWord` takes the autocorrect handle, which a
-    /// background fetch may be holding, and the space key must not wait on it.
+    /// Off the main thread: `isLexiconWord` reads the lexicon, which is opened on
+    /// the candidate queue, and the space key must not wait on it.
     private func learn(_ word: String, keep: Bool) {
         guard !word.isEmpty else { return }
         let engine = self.engine
@@ -467,19 +471,17 @@ final class ObadhInputController: IMKInputController {
         commit(into: client)
     }
 
-    /// Fetches corrections off the keystroke path. The result is merged only if the
-    /// buffer has not moved on, so a slow fetch cannot show candidates for a token
-    /// the user has already finished.
+    /// Fetches the ranked candidates off the keystroke path. The result is merged
+    /// only if the buffer has not moved on, so a slow fetch cannot show candidates
+    /// for a token the user has already finished.
     private func requestCandidates() {
-        // Turned off in Settings, so skip the lexicon search entirely rather than
-        // fetching candidates for a bar that will not be shown.
+        // Turned off in Settings, so skip the ranking entirely rather than fetching
+        // candidates for a bar that will not be shown.
         guard ObadhPreferences.candidateBarEnabled else { return }
         let roman = session.roman
         let generation = session.generation
         let limit = session.fetchLimit
         let baseline = session.baseline
-        // Every correction channel needs a letter, so a token without one costs a
-        // single compose: the emoticon lookup, which the engine answers first.
         let isWordLike = session.isWordLike
         // The typo gate is behind the Settings toggle; loanword promotion is not, so
         // the corrections themselves are fetched whenever the bar is on.
@@ -490,16 +492,16 @@ final class ObadhInputController: IMKInputController {
         nonisolated(unsafe) let controller = self
 
         Self.candidateQueue.async {
-            let fetched = engine.compositionSuggestions(for: roman, limit: limit)
-            // Two further FST traversals, off the keystroke path.
-            let baselineFrequency = isWordLike && !baseline.isEmpty ? engine.wordFrequency(baseline) : 0
-            let corrections = isWordLike ? engine.detailedCorrections(for: roman, limit: limit) : []
+            let fetch = CandidateFetch.run(
+                engine: engine, roman: roman, baseline: baseline,
+                context: "", limit: limit, isWordLike: isWordLike
+            )
             DispatchQueue.main.async {
                 controller.mergeCandidates(
-                    fetched,
+                    fetch.candidates,
                     generation: generation,
-                    baselineFrequency: baselineFrequency,
-                    corrections: corrections,
+                    baselineFrequency: fetch.baselineFrequency,
+                    corrections: fetch.corrections,
                     allowsTypoCorrection: allowsTypoCorrection
                 )
             }

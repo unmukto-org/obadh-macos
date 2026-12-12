@@ -4,9 +4,7 @@ import Testing
 /// artifacts and without the timing of a real fetch.
 private final class FakeEngine: BanglaTypingEngine {
     var transliterations: [String: String] = [:]
-    func transliterate(_ input: String) -> String { transliterations[input] ?? input }
-    func compositionSuggestions(for romanInput: String, limit: Int) -> [String] { [] }
-    func autosuggestSuggestions(for context: String, limit: Int) -> [String] { [] }
+    func literal(forKeys keys: String) -> String { transliterations[keys] ?? keys }
 }
 
 /// The invariant the candidate bar rests on: the deterministic word is always

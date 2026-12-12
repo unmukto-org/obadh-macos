@@ -11,21 +11,22 @@ struct LoanwordIntegrationTests {
     let engine = ObadhBridgeClient.shared
 
     init() {
-        _ = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+        ObadhBridgeClient.shared.openModel(in: Bundle(for: BundleToken.self))
     }
 
     /// Composes `roman` the way `ObadhInputController` does: the synchronous
-    /// transliteration first, then the fetch merged in behind it.
+    /// literal first, then the fetch merged in behind it.
     private func compose(_ roman: String) -> CompositionSession {
         let session = CompositionSession(engine: engine, candidateLimit: { 5 })
         for character in roman { session.append(character) }
-        session.mergeCandidates(
-            engine.compositionSuggestions(for: roman, limit: session.fetchLimit),
-            generation: session.generation
+        let fetch = CandidateFetch.run(
+            engine: engine, roman: roman, baseline: session.baseline, context: "",
+            limit: session.fetchLimit, isWordLike: session.isWordLike
         )
+        session.mergeCandidates(fetch.candidates, generation: session.generation)
         session.applyCorrections(
-            baselineFrequency: engine.wordFrequency(session.baseline),
-            corrections: engine.detailedCorrections(for: roman, limit: session.fetchLimit),
+            baselineFrequency: fetch.baselineFrequency,
+            corrections: fetch.corrections,
             // As it is with autocorrect turned off: the loanword is still offered.
             allowsTypoCorrection: false,
             isProtected: { _ in false }
@@ -62,7 +63,7 @@ struct LoanwordIntegrationTests {
     @Test(arguments: ["amar", "bangla", "likhchi"])
     func leavesOrdinaryBanglaAlone(roman: String) {
         let session = compose(roman)
-        #expect(session.candidates.first == engine.transliterate(roman))
+        #expect(session.candidates.first == engine.literal(forKeys: roman))
         #expect(!session.candidates.contains(roman))
     }
 }

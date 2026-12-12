@@ -49,7 +49,8 @@ targets:
       - path: Resources/Acknowledgements.json
         buildPhase: resources
       # Folder reference, so the ObadhModels/... subpaths the bridge looks up
-      # survive into the bundle instead of being flattened.
+      # survive into the bundle instead of being flattened. ObadhModels/engine is
+      # the engine's model directory, fetched by scripts/fetch-models.sh.
       - path: Resources/ObadhModels
         buildPhase: resources
         type: folder
@@ -74,6 +75,18 @@ targets:
       Debug: Config/Signing.xcconfig
       Release: Config/Signing.xcconfig
     preBuildScripts:
+      # The engine's model files, pinned by models.lock (the engine's own) and
+      # checked by SHA-256. Fetched once; a build that has them makes no request.
+      - name: Fetch engine models
+        script: '"$SRCROOT/scripts/fetch-models.sh"'
+        inputFiles:
+          - $(SRCROOT)/models.lock
+        outputFiles:
+          - $(SRCROOT)/Resources/ObadhModels/engine/bn.fst
+          - $(SRCROOT)/Resources/ObadhModels/engine/en_bn_loanwords.fst
+          - $(SRCROOT)/Resources/ObadhModels/engine/translit.bin
+          - $(SRCROOT)/Resources/ObadhModels/engine/ranker.obrank
+          - $(SRCROOT)/Resources/ObadhModels/engine/obadh-lm.obnlm
       # The speech model is bundled, not downloaded, so a wrong or damaged file
       # would ship. Every build checks it against its manifest.
       - name: Verify the voice model
@@ -167,10 +180,12 @@ targets:
       # The controller itself, driven through a fake IMK client, and what it
       # reaches: the bar, the settings window and the updater launcher.
       - path: Sources/InputMethod/ObadhInputController.swift
+      - path: Sources/InputMethod/CandidateFetch.swift
       - path: Sources/InputMethod/CaretAnchor.swift
       - path: Sources/InputMethod/UpdaterLauncher.swift
       - path: Sources/Settings
       - path: Sources/Engine/ObadhBridgeClient.swift
+      - path: Sources/Engine/EngineRecords.swift
       - path: Sources/Engine/BanglaTypingEngine.swift
       - path: Sources/Engine/AutoInsertGate.swift
       # Voice typing: shortcuts, the session, and the recognition pipeline, which
@@ -203,6 +218,13 @@ targets:
       - path: Resources/ObadhModels
         buildPhase: resources
         type: folder
+    # The same fetch, without declaring its outputs: only the input method target
+    # may produce them, and the two build in parallel (the script takes a lock).
+    preBuildScripts:
+      - name: Fetch engine models
+        script: '"$SRCROOT/scripts/fetch-models.sh"'
+        inputFiles:
+          - $(SRCROOT)/models.lock
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.unmukto.inputmethod.obadh.tests

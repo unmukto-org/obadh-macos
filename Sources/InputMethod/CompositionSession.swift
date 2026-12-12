@@ -10,11 +10,12 @@ import Foundation
 /// here — the candidate bar can only add choices, never alter the default.
 ///
 /// The split between synchronous and merged candidates mirrors obadh-ios's
-/// `KeyboardComposer` so both clients behave the same: `transliterate` is ~0.001 ms
-/// and runs inline on the keystroke, while one autocorrect traversal costs
-/// milliseconds and is merged in later, off the keystroke path. `generation` is
-/// bumped on every buffer change so a fetch that lands after the buffer moved on
-/// is discarded rather than shown against the wrong token.
+/// `KeyboardComposer` so both clients behave the same: the literal of the keys
+/// (`obadh_transliterate_keys`) is microseconds and runs inline on the keystroke,
+/// while the engine's ranking costs milliseconds and is merged in later, off the
+/// keystroke path. `generation` is bumped on every buffer change so a fetch that
+/// lands after the buffer moved on is discarded rather than shown against the
+/// wrong token.
 final class CompositionSession {
     private let engine: BanglaTypingEngine
     /// Read fresh each time rather than captured, so changing it in Settings
@@ -151,8 +152,8 @@ final class CompositionSession {
     ///
     /// Word-like tokens are excluded on purpose. Nobody wants Latin `amar` offered
     /// beside আমার, and a literal there would push a real correction out of the bar.
-    /// (An emoticon with a letter in it, `:D`, still gets its literal: the engine's
-    /// fetch returns it ahead of the emoji.)
+    /// (A smiley with a letter in it, `:D`, still gets its literal: the fetch puts it
+    /// ahead of the smiley's emoji.)
     private var romanAlternative: String? {
         guard !isWordLike, !roman.isEmpty else { return nil }
         return deterministic == roman ? nil : roman
@@ -234,7 +235,7 @@ final class CompositionSession {
             candidates.removeAll(keepingCapacity: true)
             return
         }
-        deterministic = engine.transliterate(roman)
+        deterministic = engine.literal(forKeys: roman)
         candidates = deterministic.isEmpty ? [] : [deterministic]
         if let literal = romanAlternative {
             candidates.append(literal)
@@ -243,7 +244,8 @@ final class CompositionSession {
 
     // MARK: Candidates
 
-    /// Merges an autocorrect fetch behind the deterministic baseline. Dropped if the
+    /// Merges a fetch (a smiley's literal and emoji, then the engine's ranked
+    /// candidates in its order) behind the deterministic baseline. Dropped if the
     /// buffer moved on since the fetch was issued.
     func mergeCandidates(_ fetched: [String], generation: Int) {
         guard generation == self.generation, isActive, !deterministic.isEmpty else { return }

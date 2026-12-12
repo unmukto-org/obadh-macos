@@ -7,71 +7,81 @@ import Testing
 /// method finds them in `Obadh.app`.
 private final class BundleToken {}
 
-/// The bundled autocorrect artifacts, exercised across the real Swift↔C boundary.
-/// These are what fills the candidate bar, so if they stop loading or stop
-/// producing corrections the bar is silently empty and nothing else would say so.
+private let repositoryRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+/// The bundled model files, exercised across the real Swift to C boundary. These
+/// are what fill the candidate bar, so if they stop loading or stop producing
+/// candidates the bar is silently empty and nothing else would say so.
 @Suite(.serialized)
 struct BundledArtifactTests {
     let engine = ObadhBridgeClient.shared
-    let configuration: ObadhModelConfiguration
+    let parts: ModelParts
 
     init() {
-        // Idempotent: opens the handles once, then no-ops on later instances.
-        configuration = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+        // Idempotent: opens the model once, then returns what it loaded.
+        parts = ObadhBridgeClient.shared.openModel(in: Bundle(for: BundleToken.self))
     }
 
-    @Test func autocorrectLoadsFromTheBundledArtifacts() {
-        #expect(configuration.autocorrectAvailable)
+    /// Every file the Mac bundles loads, and the ranker is bound to exactly these
+    /// files: a ranker trained on another obadh-lm or lexicon would not load, and
+    /// the bar would quietly fall back to the generator's order.
+    @Test func everyBundledPartLoads() {
+        #expect(engine.openStatus == 0)
+        #expect(parts.lexicon)
+        #expect(parts.loanwords)
+        #expect(parts.transliteration)
+        #expect(parts.languageModel)
+        #expect(parts.ranker)
+        #expect(parts.rankerOutcome == 0)
     }
 
-    /// Autosuggest is not bundled, and on macOS it is not going to be: next-word
-    /// prediction is a phone-keyboard feature, and the artifact is 28 MB. This pins
+    /// Word emoji come to macOS after engine 1.0 (emoji-1.0.md, decision D), and
+    /// next words are not a macOS feature, so their file is not bundled. This pins
     /// the absence so nobody adds it back by accident.
-    @Test func autosuggestIsNotBundled() {
-        #expect(!configuration.autosuggestAvailable)
+    @Test func wordEmojiAreNotBundled() {
+        #expect(!parts.wordEmoji)
+        let directory = Bundle(for: BundleToken.self).url(
+            forResource: ObadhBridgeClient.modelDirectory.name, withExtension: nil,
+            subdirectory: ObadhBridgeClient.modelDirectory.subdirectory)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory?.path ?? "")) ?? []
+        #expect(Set(names) == ["bn.fst", "en_bn_loanwords.fst", "translit.bin", "ranker.obrank", "obadh-lm.obnlm"])
     }
 
-    /// The engine's content hash of `bn.fst`. Pinned so an engine bump that swaps
-    /// the artifact fails here instead of quietly changing what the bar offers.
-    /// The same value is pinned in obadh-ios, which ships the identical artifact.
-    @Test func autocorrectArtifactMatchesThePinnedFingerprint() {
-        #expect(engine.autocorrectFingerprint() == 16_395_964_778_339_222_933)
-    }
-
-    /// The learned transliteration channel (`translit.bin`), loaded into the
-    /// autocorrect handle. Pinned for the same reason, to the value obadh-ios pins.
-    @Test func transliterationModelMatchesThePinnedFingerprint() {
-        #expect(engine.transliterationFingerprint() == 6_498_383_844_262_343_590,
-                "translit fingerprint \(engine.transliterationFingerprint())")
-    }
-
-    /// The linked engine and its C ABI. The bridge record layout (the confidence
-    /// field on every detailed record) depends on ABI v3.
-    @Test func linkedEngineVersionAndABI() {
-        #expect(obadh_abi_version() == 3)
-        let count = obadh_engine_version(nil, 0)
-        var bytes = [UInt8](repeating: 0, count: count)
-        let written = bytes.withUnsafeMutableBufferPointer {
-            obadh_engine_version($0.baseAddress, $0.count)
+    /// Each bundled file is the one models.lock pins, byte for byte.
+    @Test func bundledFilesMatchModelsLock() throws {
+        let lock = try String(contentsOf: repositoryRoot.appendingPathComponent("models.lock"), encoding: .utf8)
+        var pinned: [String: String] = [:]
+        for line in lock.split(separator: "\n") where !line.hasPrefix("#") {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            if fields.count == 4 { pinned[String(fields[0])] = String(fields[2]) }
         }
-        #expect(written == count)
-        #expect(String(bytes: bytes, encoding: .utf8) == "0.11.0")
+        let directory = try #require(Bundle(for: BundleToken.self).url(
+            forResource: ObadhBridgeClient.modelDirectory.name, withExtension: nil,
+            subdirectory: ObadhBridgeClient.modelDirectory.subdirectory))
+        for name in ["bn.fst", "en_bn_loanwords.fst", "translit.bin", "ranker.obrank", "obadh-lm.obnlm"] {
+            let data = try Data(contentsOf: directory.appendingPathComponent(name))
+            let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            #expect(pinned[name] == hex, "\(name)")
+        }
     }
 
-    /// The loanword lexicon has no engine fingerprint, so its bytes are pinned
-    /// instead. It changes with engine releases (0.9.5 added 74 pairs), and must be
-    /// the copy released with the linked engine: this is the SHA-256 of
-    /// obadh_engine v0.9.5's `docs/assets/autocorrect/en_bn_loanwords.fst`, which
-    /// obadh-ios ships and pins too.
-    @Test func loanwordArtifactMatchesTheEngineRelease() throws {
-        let url = try #require(Bundle(for: BundleToken.self).url(
-            forResource: "en_bn_loanwords",
-            withExtension: "fst",
-            subdirectory: "ObadhModels/autocorrect"
-        ))
-        let digest = SHA256.hash(data: try Data(contentsOf: url))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        #expect(hex == "2d92cda223dfa405ff9f1e8e3f72051cf99be510b94fee5702395f0dfd20bf4a")
+    /// The engine's identity of the whole opened set. Pinned so an engine bump
+    /// that swaps a file, or a file that stops loading, fails here instead of
+    /// quietly changing what the bar offers.
+    @Test func modelMatchesThePinnedFingerprint() {
+        #expect(engine.modelFingerprint == Self.pinnedFingerprint,
+                "model fingerprint \(String(engine.modelFingerprint, radix: 16))")
+    }
+
+    /// The set models.lock pins for engine 1.0.0, without bn_emoji.bin.
+    static let pinnedFingerprint: UInt64 = 0x64e8_2285_a12b_5a06
+
+    /// The linked engine and its C ABI. The record layouts the client decodes
+    /// belong to ABI 4.
+    @Test func linkedEngineVersionAndABI() {
+        #expect(obadh_abi_version() == 4)
+        #expect(ObadhBridgeClient.engineVersion == "1.0.0")
     }
 
     @Test(arguments: [
@@ -80,22 +90,33 @@ struct BundledArtifactTests {
         ("sonkha1", "সনখা১"),
     ])
     func transliterates(roman: String, expected: String) {
-        #expect(engine.transliterate(roman) == expected)
+        #expect(engine.literal(forKeys: roman) == expected)
     }
 
-    /// Baseline-first is what lets the bar put the deterministic word in slot 0
-    /// and leave a hands-off commit unchanged.
-    @Test func composeLeadsWithTheDeterministicBaseline() {
-        let candidates = engine.compositionSuggestions(for: "manus", limit: 5)
-        #expect(candidates.first == engine.transliterate("manus"))
-        #expect(candidates.contains("মানুষ"))
-        #expect(!candidates.contains(""))
+    /// The ranking flags its literal, which is the very text the marked text shows,
+    /// so the bar's first slot and the preview cannot disagree.
+    @Test func rankFlagsTheLiteralTheMarkedTextShows() {
+        let ranked = engine.rank(committed: "", keys: "manus", gateLimit: 6)
+        let literal = ranked.items.filter(\.isLiteral)
+        #expect(literal.map(\.text) == [engine.literal(forKeys: "manus")])
+        #expect(ranked.displayTexts.contains("মানুষ"))
+        #expect(!ranked.displayTexts.contains(""))
+        #expect(!ranked.noRanker && !ranked.noLanguageModel && !ranked.rankerBoundElsewhere)
+        #expect(ranked.none != nil, "probabilities come with the ranker")
+    }
+
+    /// The gate section is the generator's own list, in its order, as
+    /// `obadh_model_detailed` gives it, whatever order the bar shows.
+    @Test(arguments: ["manus", "bondu", "valo", "school", "ami"])
+    func theGateReadsTheGeneratorsOwnOrder(roman: String) {
+        let ranked = engine.rank(committed: "", keys: roman, gateLimit: 6)
+        #expect(ranked.gate == engine.detailed(keys: roman, limit: 6))
     }
 
     /// More than one candidate is what makes the bar appear at all, so a typo the
-    /// engine can fix has to produce at least two.
+    /// engine can fix has to produce at least one alternative.
     @Test func aTypoProducesSomethingToChooseBetween() {
-        #expect(engine.compositionSuggestions(for: "bondu", limit: 5).count > 1)
+        #expect(!engine.rank(committed: "", keys: "bondu", gateLimit: 6).displayTexts.isEmpty)
     }
 }
 
@@ -109,15 +130,15 @@ struct AutoInsertGateAgainstRealArtifactsTests {
     let engine = ObadhBridgeClient.shared
 
     init() {
-        _ = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+        ObadhBridgeClient.shared.openModel(in: Bundle(for: BundleToken.self))
     }
 
     /// What the composition would arm: the top correction that differs from the
     /// deterministic word, if the gate trusts it.
     private func firedCorrection(for roman: String) -> String? {
-        let baseline = engine.transliterate(roman)
-        let baselineFrequency = engine.wordFrequency(baseline)
-        let corrections = engine.detailedCorrections(for: roman, limit: 6)
+        let baseline = engine.literal(forKeys: roman)
+        let baselineFrequency = engine.frequency(of: baseline)
+        let corrections = engine.detailed(keys: roman, limit: 6)
         guard let top = corrections.first(where: { $0.text != baseline }) else { return nil }
         return AutoInsertGate.shouldAutoInsert(
             baselineFrequency: baselineFrequency,
@@ -156,11 +177,11 @@ struct AutoInsertGateAgainstRealArtifactsTests {
     }
 
     private func describe(_ roman: String) -> String {
-        let baseline = engine.transliterate(roman)
-        let records = engine.detailedCorrections(for: roman, limit: 6).map {
+        let baseline = engine.literal(forKeys: roman)
+        let records = engine.detailed(keys: roman, limit: 6).map {
             "\($0.text)/s\($0.source)/e\($0.editCost)/f\($0.frequency)/c\($0.confidence.map(String.init) ?? "-")"
         }
-        return "baseline \(baseline) f\(engine.wordFrequency(baseline)); \(records)"
+        return "baseline \(baseline) f\(engine.frequency(of: baseline)); \(records)"
     }
 
     /// Casual spellings the rule-based channels missed, measured as the costliest
@@ -177,8 +198,8 @@ struct AutoInsertGateAgainstRealArtifactsTests {
         ("manus", "মানুষ"),
     ])
     func learnedChannelCorrectsCasualSpellings(roman: String, expected: String) {
-        let baseline = engine.transliterate(roman)
-        let detailed = engine.detailedCorrections(for: roman, limit: 8)
+        let baseline = engine.literal(forKeys: roman)
+        let detailed = engine.detailed(keys: roman, limit: 8)
         let top = detailed.first { $0.text != baseline }
         #expect(top?.text == expected,
                 "\(roman): \(detailed.map { "\($0.text)/\($0.source)/\($0.confidence.map(String.init) ?? "-")" })")
@@ -190,7 +211,7 @@ struct AutoInsertGateAgainstRealArtifactsTests {
     /// symbols) never reach the learned channel, so they are never rewritten.
     @Test(arguments: ["TrYak", "kSh", "praNer", "12", ","])
     func deliberateInputNeverReachesTheLearnedChannel(roman: String) {
-        let detailed = engine.detailedCorrections(for: roman, limit: 8)
+        let detailed = engine.detailed(keys: roman, limit: 8)
         #expect(!detailed.contains { $0.source == DetailedCorrection.Source.transliteration })
     }
 
@@ -198,10 +219,10 @@ struct AutoInsertGateAgainstRealArtifactsTests {
     /// learned channel's included.
     @Test(arguments: ["amar", "tumi", "kemon", "bangla", "korchi", "ami"])
     func gateHoldsForCommonBaselines(roman: String) {
-        let baseline = engine.transliterate(roman)
-        let baselineFrequency = engine.wordFrequency(baseline)
+        let baseline = engine.literal(forKeys: roman)
+        let baselineFrequency = engine.frequency(of: baseline)
         #expect(baselineFrequency > 0)
-        for candidate in engine.detailedCorrections(for: roman, limit: 5) where candidate.text != baseline {
+        for candidate in engine.detailed(keys: roman, limit: 5) where candidate.text != baseline {
             #expect(!AutoInsertGate.shouldAutoInsert(
                 baselineFrequency: baselineFrequency,
                 correction: candidate,

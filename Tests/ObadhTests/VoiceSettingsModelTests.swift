@@ -164,7 +164,7 @@ struct VoiceControllerIntegrationTests {
     }
 
     private func makeController() -> ObadhInputController {
-        _ = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+        ObadhBridgeClient.shared.openModel(in: Bundle(for: BundleToken.self))
         return ObadhInputController(server: nil, delegate: nil, client: nil)
     }
 

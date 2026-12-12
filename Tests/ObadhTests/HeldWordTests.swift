@@ -67,7 +67,7 @@ struct HeldWordTests {
     ]
 
     init() {
-        _ = ObadhBridgeClient.shared.configureModels(in: Bundle(for: BundleToken.self))
+        ObadhBridgeClient.shared.openModel(in: Bundle(for: BundleToken.self))
     }
 
     /// Runs `body` on first-run settings and an empty learned store, and puts back

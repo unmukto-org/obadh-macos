@@ -3,9 +3,7 @@ import Testing
 
 private final class FakeEngine: BanglaTypingEngine {
     var transliterations: [String: String] = [:]
-    func transliterate(_ input: String) -> String { transliterations[input] ?? input }
-    func compositionSuggestions(for romanInput: String, limit: Int) -> [String] { [] }
-    func autosuggestSuggestions(for context: String, limit: Int) -> [String] { [] }
+    func literal(forKeys keys: String) -> String { transliterations[keys] ?? keys }
 }
 
 /// Arming a correction moves the bar's highlight, which is the whole mechanism: the
@@ -392,7 +390,7 @@ struct TransliterationGateTests {
         #expect(!AutoInsertGate.shouldAutoInsert(baselineFrequency: 0, correction: record(confidence: 1000), isProtected: true))
     }
 
-    /// ABI v3 appends `[u16 confidence]` to every record, 0xFFFF meaning none.
+    /// Every detailed record ends with `[u16 confidence]`, 0xFFFF meaning none.
     @Test func parsesTheConfidenceField() {
         func le16(_ value: UInt16) -> [UInt8] { [UInt8(value & 0xFF), UInt8(value >> 8)] }
         func le32(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8((value >> (8 * $0)) & 0xFF) } }
@@ -402,7 +400,7 @@ struct TransliterationGateTests {
             return le32(UInt32(utf8.count)) + utf8 + [source] + le16(1) + le16(0xFFFF) + le64(42) + le16(confidence)
         }
         let bytes = le32(2) + entry("ভালো", source: 12, confidence: 944) + entry("ভাল", source: 1, confidence: 0xFFFF)
-        let parsed = ObadhBridgeClient.parseDetailedCorrections(bytes)
+        let parsed = EngineRecords.detailedCorrections(bytes)
         #expect(parsed.count == 2)
         #expect(parsed.first?.text == "ভালো")
         #expect(parsed.first?.confidence == 944)

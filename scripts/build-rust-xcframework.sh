@@ -22,7 +22,9 @@ UNIVERSAL_DIR="$BRIDGE_DIR/target/universal-macos/release"
 UNIVERSAL_LIB="$UNIVERSAL_DIR/$LIB_NAME"
 
 # Vendor the C header from the resolved crate source so it can never drift from the
-# linked engine version — the equivalent of the engine's own header-sync test.
+# linked engine version: the equivalent of the engine's own header-sync test. The
+# same goes for models.lock, which pins the model files this engine was released
+# with (scripts/fetch-models.sh reads the copy at the repository root).
 ENGINE_MANIFEST="$(cargo metadata --format-version 1 --manifest-path "$BRIDGE_DIR/Cargo.toml" \
   | python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["manifest_path"] for p in m["packages"] if p["name"]=="obadh_engine"))')"
 ENGINE_HEADER="$(dirname "$ENGINE_MANIFEST")/include/obadh.h"
@@ -32,6 +34,13 @@ if [ ! -f "$ENGINE_HEADER" ]; then
 fi
 cp "$ENGINE_HEADER" "$BRIDGE_DIR/include/obadh.h"
 echo "Vendored engine C header from $ENGINE_HEADER"
+ENGINE_LOCK="$(dirname "$ENGINE_MANIFEST")/models.lock"
+if [ ! -f "$ENGINE_LOCK" ]; then
+  echo "Engine models.lock not found at $ENGINE_LOCK." >&2
+  exit 1
+fi
+cp "$ENGINE_LOCK" "$ROOT_DIR/models.lock"
+echo "Vendored engine models.lock from $ENGINE_LOCK"
 
 rustup target add "$ARM_TARGET" "$X86_TARGET"
 
