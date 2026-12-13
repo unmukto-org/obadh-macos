@@ -14,4 +14,4 @@ crate-type = ["staticlib"]
 # published engine version; the header and models.lock are vendored from the
 # resolved crate so they can never drift from the linked engine (see
 # scripts/build-rust-xcframework.sh).
-obadh_engine = { version = "=1.0.0", features = ["cabi"] }
+obadh_engine = { version = "=1.0.1", features = ["cabi"] }

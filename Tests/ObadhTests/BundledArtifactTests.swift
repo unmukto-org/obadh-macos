@@ -74,14 +74,14 @@ struct BundledArtifactTests {
                 "model fingerprint \(String(engine.modelFingerprint, radix: 16))")
     }
 
-    /// The set models.lock pins for engine 1.0.0, without bn_emoji.bin.
+    /// The set models.lock pins, without bn_emoji.bin.
     static let pinnedFingerprint: UInt64 = 0x64e8_2285_a12b_5a06
 
     /// The linked engine and its C ABI. The record layouts the client decodes
     /// belong to ABI 4.
     @Test func linkedEngineVersionAndABI() {
         #expect(obadh_abi_version() == 4)
-        #expect(ObadhBridgeClient.engineVersion == "1.0.0")
+        #expect(ObadhBridgeClient.engineVersion == "1.0.1")
     }
 
     @Test(arguments: [
