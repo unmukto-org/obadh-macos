@@ -13,10 +13,9 @@ enum CommittedContext {
     /// How much is read, in UTF-16 units. The engine reads the last 4096 bytes of
     /// the context and cuts them where no word is cut. Every UTF-16 unit is at
     /// least one UTF-8 byte, so this many units always cover more than 4096 bytes
-    /// when the text is that long, and the engine, not this read, decides where
-    /// the context starts. The one unit over lets it see whether the byte before
-    /// its cut is white space.
-    static let readLimit = 4097
+    /// when the text is that long. One unit lets the engine check the character
+    /// before its cut. The other covers a surrogate pair split by this read.
+    static let readLimit = 4098
 
     static func before(in client: IMKTextInput) -> String {
         let marked = client.markedRange()
@@ -52,20 +51,22 @@ enum CommittedContext {
     /// length is known to be the requested text.
     static func clipped(_ text: NSString, requested: NSRange, actual: NSRange) -> String {
         var range = NSRange(location: 0, length: text.length)
-        if actual.location != NSNotFound, actual.length == text.length {
+        if actual.location != NSNotFound {
+            guard actual.location >= 0, actual.length == text.length else { return "" }
             // The host says which part of the document it returned.
             let end = requested.location + requested.length
-            guard actual.location + actual.length >= end, actual.location <= end else { return "" }
+            let (actualEnd, overflow) = actual.location.addingReportingOverflow(actual.length)
+            guard !overflow, actualEnd >= end, actual.location <= end else { return "" }
             let from = max(requested.location, actual.location)
             range = NSRange(location: from - actual.location, length: end - from)
         } else if text.length != requested.length {
             return ""
         }
-        var result = text.substring(with: range) as NSString
         // A read that starts inside a surrogate pair begins with its second half.
-        if result.length > 0, UTF16.isTrailSurrogate(result.character(at: 0)) {
-            result = result.substring(from: 1) as NSString
+        if range.length > 0, UTF16.isTrailSurrogate(text.character(at: range.location)) {
+            range.location += 1
+            range.length -= 1
         }
-        return result as String
+        return text.substring(with: range)
     }
 }

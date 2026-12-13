@@ -148,7 +148,7 @@ struct CommittedContextTests {
         #expect(CommittedContext.before(in: client) == "আমি ভাত ")
     }
 
-    /// A long document gives its last 4097 UTF-16 units, which always cover the
+    /// A long document gives its last 4098 UTF-16 units, which always cover the
     /// 4096 bytes the engine reads; the engine decides where its window starts.
     @Test func aLongContextIsCutToTheRead() {
         let document = String(repeating: "আমার সোনার বাংলা ", count: 1_000)
@@ -162,11 +162,14 @@ struct CommittedContextTests {
     /// A read that starts inside an emoji's surrogate pair drops its broken half;
     /// an emoji inside the context is kept whole.
     @Test func anEmojiCutByTheReadIsDropped() {
-        let tail = String(repeating: "ক", count: CommittedContext.readLimit - 1)
+        let tail = String(repeating: "a", count: CommittedContext.readLimit - 1)
         let document = "শুরু 😀" + tail
         let context = CommittedContext.before(in: DocumentClient(document))
         #expect(context == tail)
         #expect(CommittedContext.before(in: DocumentClient("ভালো 😀 ")) == "ভালো 😀 ")
+        let requested = NSRange(location: 1, length: tail.utf16.count + 1)
+        let expanded = NSRange(location: 0, length: tail.utf16.count + 2)
+        #expect(CommittedContext.clipped("😀\(tail)" as NSString, requested: requested, actual: expanded) == tail)
     }
 
     /// A host that reports another range than the one asked for: only the part
@@ -198,6 +201,8 @@ struct CommittedContextTests {
         #expect(CommittedContext.clipped("abcd", requested: requested, actual: NSRange(location: 8, length: 4)) == "")
         // One that starts after it, likewise.
         #expect(CommittedContext.clipped("abcd", requested: requested, actual: NSRange(location: 15, length: 4)) == "")
+        #expect(CommittedContext.clipped("abcd", requested: requested, actual: NSRange(location: 10, length: 3)) == "")
+        #expect(CommittedContext.clipped("abcd", requested: requested, actual: NSRange(location: Int.max - 1, length: 4)) == "")
         #expect(CommittedContext.clipped("abcdef", requested: requested, actual: NSRange(location: 10, length: 6)) == "abcd")
     }
 }
