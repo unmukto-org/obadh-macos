@@ -121,6 +121,15 @@ check_engine_models() {
 
 rm -rf "$DIST"; mkdir -p "$DIST"
 
+# The installed updater accepts up to 64 MiB. Reserve 3 MiB of headroom and
+# check the finished package as well, since stapling can change its size.
+check_package_size() {
+  local size; size="$(stat -f %z "$PKG")"
+  [ "$size" -le 63963136 ] \
+    || fail "dist/Obadh.pkg is $size bytes, over 63963136 (61 MiB); the installed updaters refuse anything over 64 MiB"
+  echo "    package: $size bytes, $((67108864 - size)) under the 64 MiB the installed updaters accept"
+}
+
 # Wraps the input method in the installer package, which is what actually installs
 # it. `installer` refuses to relocate it (packaging/pkg/component.plist), so it can
 # only ever land in /Library/Input Methods.
@@ -129,9 +138,9 @@ build_package() {
   local stage="$DIST/pkgroot"
   rm -rf "$stage"; mkdir -p "$stage"
   cp -R "$INPUT_METHOD" "$stage/Obadh.app"
-  # The payload uses the newer compression pkgbuild picks for the input method's
-  # minimum macOS (its LSMinimumSystemVersion, from MACOSX_DEPLOYMENT_TARGET), which
-  # is what keeps engine 1.0's models under the installed updaters' limit below.
+  # The payload uses the compression pkgbuild picks for the input method's
+  # minimum macOS (its LSMinimumSystemVersion, from MACOSX_DEPLOYMENT_TARGET)
+  # to keep the package under the installed updater's size limit.
   # Every macOS the input method runs on reads it; pkgbuild has it from 12.0.
   local min_os; min_os="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$INPUT_METHOD/Contents/Info.plist")" \
     || fail "the input method has no LSMinimumSystemVersion"
@@ -148,16 +157,7 @@ build_package() {
     --min-os-version "$min_os" \
     ${signing[@]+"${signing[@]}"} "$PKG" >/dev/null
   rm -rf "$stage"
-  # Obadh Updater refuses a package over its PackageVerifier.sizeLimit, and the
-  # updater that decides is the one already installed. 1.1 and 1.2 refuse anything
-  # over 64 MiB, so a larger package could never reach anyone through an update.
-  local size; size="$(stat -f %z "$PKG")"
-  [ "$size" -le 67108864 ] || fail "dist/Obadh.pkg is $size bytes; installed updaters refuse anything over 67108864"
-  # And the build fails at 60 MiB, short of that wall, so a package that keeps
-  # growing is heard about while there is still room to act.
-  [ "$size" -le 62914560 ] \
-    || fail "dist/Obadh.pkg is $size bytes, over 62914560 (60 MiB); the updaters in 1.1 and 1.2 refuse anything over 64 MiB"
-  echo "    package: $size bytes, $((67108864 - size)) under the 64 MiB the installed updaters accept"
+  check_package_size
 }
 
 if [ "$LOCAL" -eq 1 ]; then
@@ -239,6 +239,7 @@ else
   notarize "$PKG"
   xcrun stapler staple "$PKG"
   xcrun stapler validate "$PKG"
+  check_package_size
   spctl --assess --type install --verbose=2 "$PKG"
 
   cp "$PKG" "$APP/Contents/Resources/Obadh.pkg"

@@ -144,8 +144,8 @@ published release was built from; the updater behaves the same today):
   about 46 MB with the speech model, and engine 1.0's models bring it to about
   60 MB, which fits only with the newer payload compression (`pkgbuild
   --compression latest`, for the input method's minimum macOS).
-  `scripts/package.sh` fails a package over 60 MiB, short of the wall, so a
-  growing package is heard about before an update can no longer reach anyone.
+  `scripts/package.sh` limits the finished, stapled package to 61 MiB, leaving
+  at least 3 MiB below the installed updater's limit.
   The updater from engine 1.0's release allows 128 MiB; raising the limit in a
   release helps only the releases it installs.
 - A download may take 15 minutes, Gatekeeper's assessment 120 s, expanding the
