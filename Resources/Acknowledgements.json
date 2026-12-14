@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "inputs": {
-  "rust/ObadhBridge/Cargo.toml": "b97718008024677f10a47836f528823f01b0af3bc64e0888d3bbbceed339ad22",
-  "rust/ObadhBridge/Cargo.lock": "08e032d32733aeab939eb206fb9598fdf224b849213530d766628b6abfb92813",
+  "rust/ObadhBridge/Cargo.toml": "bbc5be8a44ace26073189e88b8e641388f7c18080fa568b2b42f2ce1724fb3de",
+  "rust/ObadhBridge/Cargo.lock": "1924100a0c55349ce82c873551ae4c3c983ea1ead064d6ccf525ed1c47e87dfb",
   "scripts/build-sherpa-onnx.sh": "9c708a6b425d59166fa83bb23956fe4bc76666d086d754030878d972707a27fe",
   "Resources/ObadhModels/voice/bn-streaming/manifest.json": "32c56a46540889ecb737de9b0c05dd82e3718c163a7085653a1377134fd15818"
  },
@@ -142,7 +142,7 @@
     },
     {
      "name": "obadh_engine",
-     "version": "1.0.1",
+     "version": "1.1.0",
      "license": "MIT",
      "url": "https://github.com/unmukto-org/obadh_engine",
      "note": "Bangla transliteration and autocorrect",
