@@ -1,0 +1,36 @@
+name: macOS CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up build dependencies
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          ./scripts/bootstrap.sh
+          git diff --exit-code -- models.lock rust/ObadhBridge/Cargo.lock
+      - name: Test Release behavior
+        run: >-
+          xcodebuild -quiet -project Obadh.xcodeproj -scheme Obadh -configuration Release
+          -destination 'platform=macOS' -derivedDataPath build/ci
+          -parallel-testing-enabled NO -skip-testing:ObadhTests/EngineBudgetTests
+          CODE_SIGNING_ALLOWED=NO test
+      - name: Test Debug behavior
+        run: >-
+          xcodebuild -quiet -project Obadh.xcodeproj -scheme Obadh -configuration Debug
+          -destination 'platform=macOS' -derivedDataPath build/ci
+          -parallel-testing-enabled NO -skip-testing:ObadhTests/EngineBudgetTests
+          CODE_SIGNING_ALLOWED=NO test
